@@ -87,13 +87,29 @@ public sealed class RendererGL : IAsyncDisposable
 
     private const int WorkgroupSize = 64;//nv:32, amd:64. Optimal is 64.
 
+    /// <summary>
+    /// Fixed-point scale used to quantize splats into the uint staging histogramData.
+    /// Too high -> overflow, too low -> loss of precision, especially in HDR export.
+    /// Ideal value depends on the densest bin in the histogramData, so not simple to determine.
+    /// </summary>
+    private const float FixedPointScale = 256.0f;
+
+    private const ulong IterationsPerMerge = 1_000_000_000; //TODO: adjust
+
+    private ulong _iterationsSinceLastMerge = 0;
+
     public int InvocationCount => WorkgroupCount * WorkgroupSize;
 
     /// <summary>
-    /// Number of iterations a single invocation performs.
+    /// Number of iterations a single invocation performed in the last dispatch.
     /// This value is adjusted after each dispatch in order to approach <see cref="TargetFramerate"/>
     /// </summary>
-    public int InvocationIters { get; private set; } = 500;
+    public int InvocationIterations { get; private set; } = 500;
+
+    /// <summary>
+    /// Number of iterations the last dispatch performed.
+    /// </summary>
+    public ulong DispatchIterations => Convert.ToUInt64(InvocationIterations * InvocationCount);
 
     /// <summary>
     /// The render loop aims to reach the specified framerate by measuring compute kernel execution time and adjusting the workload size. Measured in Fps.
@@ -133,7 +149,9 @@ public sealed class RendererGL : IAsyncDisposable
     private int _vao;
     //compute shader handles
     private int _computeProgramHandle;
+    private int _mergeProgramHandle;
     private int _histogramBufferHandle;
+    private int _stagingHistogramBufferHandle;
     private int _settingsBufferHandle;
     private int _iteratorsBufferHandle;
     private int _aliasBufferHandle;
@@ -243,6 +261,7 @@ public sealed class RendererGL : IAsyncDisposable
         InitTonemapPass();
         InitDEPass();
         InitComputeProgram(_registeredTransforms);
+        InitMergePass();
         InitPostFxPasses(_registeredPostfxs);
         InitPostFxPingPongFramebuffers();
         GL.DeleteShader(_vertexShaderHandle);
@@ -278,7 +297,7 @@ public sealed class RendererGL : IAsyncDisposable
     public void LoadParams(IFS p)
     {
         LoadedParams = p;
-        InvocationIters = 500;
+        InvocationIterations = 500;
         InvalidateParamsBuffer();
         SetHistogramScaleToDisplay();
     }
@@ -295,7 +314,7 @@ public sealed class RendererGL : IAsyncDisposable
     }
 
     /// <summary>
-    /// Invalidates the data in the histogram buffer, which causes the render thread to empty it.
+    /// Invalidates the data in the histogramData buffer, which causes the render thread to empty it.
     /// Also invalidates the state buffer.
     /// Usually called whenever the <see cref="Camera"/> parameters are changed.
     /// </summary>
@@ -334,8 +353,12 @@ public sealed class RendererGL : IAsyncDisposable
 
     private void UpdateHistogramResolution()
     {
-        // resize histogram buffer
+        //resize histogramData buffers
         GL.NamedBufferData(_histogramBufferHandle, HistogramWidth * HistogramHeight * 4 * sizeof(float), IntPtr.Zero, BufferUsageHint.StaticCopy);
+        GL.NamedBufferData(_stagingHistogramBufferHandle, HistogramWidth * HistogramHeight * 4 * sizeof(uint), IntPtr.Zero, BufferUsageHint.StaticCopy);
+
+        GL.UseProgram(_mergeProgramHandle);
+        GL.Uniform1(GL.GetUniformLocation(_mergeProgramHandle, "buffer_size"), HistogramWidth * HistogramHeight);
 
         // set new resolution uniforms
         GL.UseProgram(_computeProgramHandle);
@@ -391,21 +414,20 @@ public sealed class RendererGL : IAsyncDisposable
         if (!IsInitialized)
             throw NewNotInitializedException();
 
-        GL.UseProgram(_computeProgramHandle);
-
         if (_invalidHistogramBuffer)
         {
             if (_invalidHistogramResolution)
             {
                 UpdateHistogramResolution();
-                GL.UseProgram(_computeProgramHandle);
             }
 
             //reset accumulation
             GL.ClearNamedBufferData(_histogramBufferHandle, PixelInternalFormat.R32f, PixelFormat.Red, PixelType.Float, IntPtr.Zero);
+            GL.ClearNamedBufferData(_stagingHistogramBufferHandle, PixelInternalFormat.R32ui, PixelFormat.RedInteger, PixelType.UnsignedInt, IntPtr.Zero);
             _invalidHistogramBuffer = false;
             _dispatchCnt = 0;
             TotalIterations = 0;
+            _iterationsSinceLastMerge = 0;
             InvalidateDisplay();
             InvalidatePointsStateBuffer();//needed when IterationDepth is high
 
@@ -535,25 +557,44 @@ public sealed class RendererGL : IAsyncDisposable
             _invalidParamsBuffer = false;
         }
 
+        GL.UseProgram(_computeProgramHandle);
         //these values can change every dispatch
         GL.Uniform1(GL.GetUniformLocation(_computeProgramHandle, "reset_points_state"), _invalidPointsStateBuffer ? 1 : 0);
         GL.Uniform1(GL.GetUniformLocation(_computeProgramHandle, "dispatch_cnt"), _dispatchCnt);
-        GL.Uniform1(GL.GetUniformLocation(_computeProgramHandle, "invocation_iters"), InvocationIters);
+        GL.Uniform1(GL.GetUniformLocation(_computeProgramHandle, "invocation_iters"), InvocationIterations);
         GL.Uniform1(GL.GetUniformLocation(_computeProgramHandle, "seed"), Seed);
 
-        GL.Finish(); //blocking call
+        GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit);
         GL.DispatchCompute(WorkgroupCount, 1, 1);
-
         _invalidPointsStateBuffer = false;
-        TotalIterations += Convert.ToUInt64(InvocationIters * InvocationCount);
         _dispatchCnt++;
+        TotalIterations += DispatchIterations;
 
+        _iterationsSinceLastMerge += DispatchIterations;
+        if (_iterationsSinceLastMerge >= IterationsPerMerge)
+        {//staging histogramData has received enough splats, merge
+            DispatchHistogramMerge();
+        }
+
+    }
+
+    /// <summary>
+    /// Dispatches a compute program that merges the staging histogramData into the master histogramData and zeroes it for reuse.
+    /// </summary>
+    public void DispatchHistogramMerge()
+    {
+        GL.UseProgram(_mergeProgramHandle);
+        GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit);
+        GL.DispatchCompute((uint)((HistogramWidth * HistogramHeight + WorkgroupSize - 1) / WorkgroupSize), 1, 1);
+        _iterationsSinceLastMerge = 0;
     }
 
     public void RenderImage()
     {
         if (!IsInitialized)
             throw NewNotInitializedException();
+        
+        GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit);
 
         GL.UseProgram(_tonemapProgramHandle);
         GL.BindVertexArray(_vao);
@@ -610,8 +651,8 @@ public sealed class RendererGL : IAsyncDisposable
         int actualMs = timerQueryResultNs / 1000000;//ns to ms
         int targetMs = 1000 / TargetFramerate;
         double adjustment = (actualMs > targetMs) ? 0.66 : 1.1;
-        int adjustedInvocationIters = (int)(InvocationIters * adjustment);
-        InvocationIters = Math.Clamp(adjustedInvocationIters, 50, 20000);
+        int adjustedInvocationIters = (int)(InvocationIterations * adjustment);
+        InvocationIterations = Math.Clamp(adjustedInvocationIters, 50, 20000);
     }
 
     public void StartRenderLoop()
@@ -632,7 +673,7 @@ public sealed class RendererGL : IAsyncDisposable
                 while (IsRendering)
                 {
                     GL.BeginQuery(QueryTarget.TimeElapsed, _timerQueryHandle);
-                    DispatchCompute();//compute the histogram
+                    DispatchCompute();//compute the histogramData
                     GL.EndQuery(QueryTarget.TimeElapsed);
 
                     AdjustWorkloadSize();
@@ -645,7 +686,7 @@ public sealed class RendererGL : IAsyncDisposable
 
                     if (_updateDisplayNow || isTargetIterationReachedByCurrentDispatch || (UpdateDisplayOnRender && (!EnablePerceptualUpdates || (EnablePerceptualUpdates && isPerceptuallyEqualFrame))))
                     {
-                        //render image from histogram
+                        //render image from histogramData
                         RenderImage();
                         //display the image
                         BlitToDisplayFramebuffer();
@@ -759,24 +800,36 @@ public sealed class RendererGL : IAsyncDisposable
             throw NewNotInitializedException();
 
         InvalidateDisplay();
-        float[] o2 = new float[HistogramWidth * HistogramHeight * 4];
+        var bufferData = new float[HistogramWidth * HistogramHeight * 4];
+        var stagingBufferData = new uint[HistogramWidth * HistogramHeight * 4];
         await WithContext(() =>
         {
-            GL.GetNamedBufferSubData<float>(_histogramBufferHandle, IntPtr.Zero, HistogramWidth * HistogramHeight * 4 * sizeof(float), o2);
-            GL.Finish();
+            GL.GetNamedBufferSubData<float>(_histogramBufferHandle, IntPtr.Zero, HistogramWidth * HistogramHeight * 4 * sizeof(float), bufferData);
+            GL.GetNamedBufferSubData<uint>(_stagingHistogramBufferHandle, IntPtr.Zero, HistogramWidth * HistogramHeight * 4 * sizeof(uint), stagingBufferData);
         });
 
         var div = LoadedParams.Brightness * (1 + (TotalIterations / (ulong)(HistogramWidth * HistogramHeight)));
-        for (int i = 0; i < o2.Length; i++)
-            o2[i] = (float)(o2[i] / div);
+        var histogramData = new float[HistogramHeight][][];
+        for (int py = 0; py < HistogramHeight; py++)
+        {
+            histogramData[py] = new float[HistogramWidth][];
+            for (int px = 0; px < HistogramWidth; px++)
+            {
+                int idx = (py * HistogramWidth + px) * 4;
+                histogramData[py][px] =
+                [
+                    (float)((bufferData[idx + 0] + stagingBufferData[idx + 0] / FixedPointScale) / div),
+                    (float)((bufferData[idx + 1] + stagingBufferData[idx + 1] / FixedPointScale) / div),
+                    (float)((bufferData[idx + 2] + stagingBufferData[idx + 2] / FixedPointScale) / div),
+                    (float)((bufferData[idx + 3] + stagingBufferData[idx + 3] / FixedPointScale) / div)
+                ];
+            }
+        }
 
-        var histogram = o2
-            .Chunk(4)
-            .Chunk(HistogramWidth)
-            .Chunk(HistogramHeight)
-            .First().Reverse().ToArray();
+        //flip vertically (GL origin is bottom-left)
+        Array.Reverse(histogramData);
 
-        return histogram;
+        return histogramData;
     }
 
     private void InitDEPass()
@@ -877,6 +930,8 @@ public sealed class RendererGL : IAsyncDisposable
         GL.DetachShader(_tonemapProgramHandle, fragmentShader);
         GL.DeleteShader(fragmentShader);
 
+        GL.UseProgram(_tonemapProgramHandle);
+        GL.Uniform1(GL.GetUniformLocation(_tonemapProgramHandle, "fixed_point_scale"), FixedPointScale);
     }
 
     /// <summary>
@@ -1083,15 +1138,51 @@ if (iter.tfId == {tfIndex})
         GL.UseProgram(_computeProgramHandle);
         GL.Uniform1(GL.GetUniformLocation(_computeProgramHandle, "width"), HistogramWidth);
         GL.Uniform1(GL.GetUniformLocation(_computeProgramHandle, "height"), HistogramHeight);
+        GL.Uniform1(GL.GetUniformLocation(_computeProgramHandle, "fixed_point_scale"), FixedPointScale);
 
+    }
+
+    private void InitMergePass()
+    {
+        var assembly = typeof(RendererGL).GetTypeInfo().Assembly;
+        var resource = assembly.GetManifestResourceStream(_shadersPath + "histogram_merge.comp.shader");
+        if (resource == null)
+            throw new InvalidOperationException("histogram_merge.comp.shader embedded resource not found.");
+
+        int mergeShaderH = GL.CreateShader(ShaderType.ComputeShader);
+        GL.ShaderSource(mergeShaderH, new StreamReader(resource).ReadToEnd());
+        GL.CompileShader(mergeShaderH);
+        GL.GetShader(mergeShaderH, ShaderParameter.CompileStatus, out int status);
+        if (status == 0)
+        {
+            throw new Exception(
+                string.Format("Error compiling {0} shader: {1}", ShaderType.ComputeShader.ToString(), GL.GetShaderInfoLog(mergeShaderH)));
+        }
+
+        _mergeProgramHandle = GL.CreateProgram();
+        GL.AttachShader(_mergeProgramHandle, mergeShaderH);
+        GL.LinkProgram(_mergeProgramHandle);
+        GL.GetProgram(_mergeProgramHandle, GetProgramParameterName.LinkStatus, out status);
+        if (status == 0)
+        {
+            throw new Exception(
+                string.Format("Error linking merge program: {0}", GL.GetProgramInfoLog(_mergeProgramHandle)));
+        }
+
+        GL.DetachShader(_mergeProgramHandle, mergeShaderH);
+        GL.DeleteShader(mergeShaderH);
+
+        GL.UseProgram(_mergeProgramHandle);
+        GL.Uniform1(GL.GetUniformLocation(_mergeProgramHandle, "fixed_point_scale"), FixedPointScale);
     }
 
     private void InitBuffers()
     {
         //create buffers
         _settingsBufferHandle = GL.GenBuffer();
-        _histogramBufferHandle = GL.GenBuffer();
         _pointsBufferHandle = GL.GenBuffer();
+        _histogramBufferHandle = GL.GenBuffer();
+        _stagingHistogramBufferHandle = GL.GenBuffer();
         _iteratorsBufferHandle = GL.GenBuffer();
         _aliasBufferHandle = GL.GenBuffer();
         _paletteBufferHandle = GL.GenBuffer();
@@ -1103,8 +1194,9 @@ if (iter.tfId == {tfIndex})
         GL.BufferData(BufferTarget.UniformBuffer, Marshal.SizeOf(typeof(SettingsStruct)), IntPtr.Zero, BufferUsageHint.StreamDraw);
 
         //bind varying-size buffers to targets, without allocation
-        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _histogramBufferHandle);
         GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _pointsBufferHandle);
+        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _histogramBufferHandle);
+        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _stagingHistogramBufferHandle);
         GL.BindBuffer(BufferTarget.UniformBuffer, _iteratorsBufferHandle);
         GL.BindBuffer(BufferTarget.UniformBuffer, _aliasBufferHandle);
         GL.BindBuffer(BufferTarget.UniformBuffer, _paletteBufferHandle);
@@ -1112,8 +1204,9 @@ if (iter.tfId == {tfIndex})
         GL.BindBuffer(BufferTarget.UniformBuffer, _vec3ParametersBufferHandle);
 
         //bind buffers to layout:
-        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, _histogramBufferHandle);
-        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 1, _pointsBufferHandle);
+        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, _pointsBufferHandle);
+        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 1, _stagingHistogramBufferHandle);
+        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 2, _histogramBufferHandle);
         GL.BindBufferBase(BufferRangeTarget.UniformBuffer, 2, _settingsBufferHandle);
         GL.BindBufferBase(BufferRangeTarget.UniformBuffer, 3, _iteratorsBufferHandle);
         GL.BindBufferBase(BufferRangeTarget.UniformBuffer, 4, _aliasBufferHandle);
@@ -1134,7 +1227,22 @@ if (iter.tfId == {tfIndex})
                 await StopRenderLoop();
             if (_debugFlag)
                 _debugProcCallbackHandle.Free();
-            //TODO: dispose buffers
+            //dispose programs
+            if (_computeProgramHandle != 0)
+                GL.DeleteProgram(_computeProgramHandle);
+            if (_mergeProgramHandle != 0)
+                GL.DeleteProgram(_mergeProgramHandle);
+            //dispose buffers
+            GL.DeleteBuffer(_settingsBufferHandle);
+            GL.DeleteBuffer(_histogramBufferHandle);
+            GL.DeleteBuffer(_stagingHistogramBufferHandle);
+            GL.DeleteBuffer(_pointsBufferHandle);
+            GL.DeleteBuffer(_iteratorsBufferHandle);
+            GL.DeleteBuffer(_aliasBufferHandle);
+            GL.DeleteBuffer(_paletteBufferHandle);
+            GL.DeleteBuffer(_realParametersBufferHandle);
+            GL.DeleteBuffer(_vec3ParametersBufferHandle);
+            GL.DeleteVertexArray(_vao);
 
             GL.DeleteQuery(_timerQueryHandle);
         }

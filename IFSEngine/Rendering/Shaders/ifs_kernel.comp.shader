@@ -1,9 +1,5 @@
 ﻿#version 430
 
-#ifdef GL_NV_shader_atomic_float
-#extension GL_NV_shader_atomic_float : enable
-#endif
-
 #extension GL_ARB_shader_precision : require
 
 //precision highp float;
@@ -59,15 +55,15 @@ struct p_state
 //Shader Storage Buffer Objects
 //read and write, dynamic size
 
-layout(std140, binding = 0) coherent buffer histogram_buffer
-{
-	vec4 histogram[];
-};
-
-layout(std140, binding = 1) buffer points_buffer
+layout(std140, binding = 0) buffer points_buffer
 {
 	//per invocation
 	p_state state[];
+};
+
+layout(std140, binding = 1) coherent buffer staging_histogram_buffer
+{
+	uvec4 histogram_staging[];
 };
 
 //Uniform Buffer Objects
@@ -124,6 +120,7 @@ uniform int height;
 uniform int dispatch_cnt;
 uniform int reset_points_state;
 uniform int invocation_iters;
+uniform float fixed_point_scale;
 
 mat3 rotmat(vec3 v, float arad)
 {
@@ -457,17 +454,11 @@ float Mitchell_Netravali(float x /*,B, C*/)
 void accumulate_hit(ivec2 proj, vec4 color)
 {
 	int ipx = proj.x + proj.y * width;//pixel index
-#ifdef GL_NV_shader_atomic_float
-	//Use atomic float add if available. Slower but more accurate.
-	atomicAdd(histogram[ipx].r, color.r);
-	atomicAdd(histogram[ipx].g, color.g);
-	atomicAdd(histogram[ipx].b, color.b);
-	atomicAdd(histogram[ipx].w, color.w);//db
-#else
-	histogram[ipx].rgb += color.rgb;
-	histogram[ipx].w += color.w;//db
-#endif
-
+	uvec4 q = uvec4(color * fixed_point_scale);//quantize to accumulate as uint
+	atomicAdd(histogram_staging[ipx].x, q.x);
+	atomicAdd(histogram_staging[ipx].y, q.y);
+	atomicAdd(histogram_staging[ipx].z, q.z);
+	atomicAdd(histogram_staging[ipx].w, q.w);
 }
 
 void main() {

@@ -16,7 +16,7 @@ public partial class PerformanceViewModel : ObservableObject
 
     //TODO: add total render time, account for pauses
     public int Fps { get; private set; } = 0;
-    public int InvocationIters => _workspace.Renderer.InvocationIters;
+    public int InvocationIters => _workspace.Renderer.InvocationIterations;
     public string IterationSpeed => (_workspace.Renderer.TotalIterations - _lastTotalIters).ToKMB() + " /s";
     public string TotalIterations => _workspace.Renderer.TotalIterations.ToKMB();
 

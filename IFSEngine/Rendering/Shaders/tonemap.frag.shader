@@ -3,19 +3,26 @@
 
 layout(location = 0) out vec4 color;
 
-uniform int width = 1920;
-uniform int height = 1080;
-uniform uint max_density = 1;
-uniform float brightness = 1.0;
-uniform float inv_gamma = 1.0;
-uniform float gamma_threshold = 0.0;
-uniform float vibrancy = 1.0;
-uniform vec3 bg_color = vec3(0.0, 0.0, 0.0);
+uniform int width;
+uniform int height;
+uniform uint max_density;
+uniform float brightness;
+uniform float inv_gamma;
+uniform float gamma_threshold;
+uniform float vibrancy;
+uniform vec3 bg_color;
+uniform float fixed_point_scale;
 
-layout(std140, binding = 0) buffer histogram_buffer
+layout(std140, binding = 1) buffer staging_histogram_buffer
+{
+	uvec4 histogram_staging[];
+};
+
+layout(std140, binding = 2) buffer histogram_buffer
 {
 	vec4 histogram[];
 };
+
 
 float log10(float x)
 {
@@ -69,7 +76,7 @@ void main(void)
 	vec2 uv = vec2(gl_FragCoord.x/float(width),gl_FragCoord.y/float(height));
 	int pxi = px+py*width;
 
-	vec4 c = histogram[pxi];
+	vec4 c = histogram[pxi] + vec4(histogram_staging[pxi]) / fixed_point_scale;
 	c = logscale(c);
 	c = tonemap(c);
 	color = c;
