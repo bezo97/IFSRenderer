@@ -80,7 +80,8 @@ public partial class QualitySettingsViewModel : ObservableObject
     public ValueSliderSettings DEMaxRadiusSlider => _deMaxRadius ??= new()
     {
         Label = "Radius",
-        DefaultValue = 0,
+        ToolTip = "Maximum kernel radius of the density estimation (in pixels). 0 disables the density estimation.",
+        DefaultValue = 9,
         MinValue = 0,
         MaxValue = 20,
         Increment = 1,
@@ -91,6 +92,7 @@ public partial class QualitySettingsViewModel : ObservableObject
     public ValueSliderSettings DEPowerSlider => _dePower ??= new()
     {
         Label = "Power",
+        ToolTip = "Decay exponent of the kernel width (aka. estimator_curve in flame, default 0.4). Higher values keep dense areas sharper.",
         DefaultValue = 0.4,
         MinValue = 0,
         MaxValue = 1,
@@ -98,14 +100,15 @@ public partial class QualitySettingsViewModel : ObservableObject
         ValueChanged = (v) => _workspace.Renderer.InvalidateDisplay()
     };
 
-    private ValueSliderSettings _deThreshold;
-    public ValueSliderSettings DEThresholdSlider => _deThreshold ??= new()
+    private ValueSliderSettings _deMinRadius;
+    public ValueSliderSettings DEMinRadiusSlider => _deMinRadius ??= new()
     {
-        Label = "Threshold",
+        Label = "Min Radius",
+        ToolTip = "Minimum kernel radius (aka. estimator_minimum in flame, default 0). Forces every pixel to be blurred with at least this width.",
         DefaultValue = 0,
         MinValue = 0,
-        MaxValue = 1,
-        Increment = 0.01,
+        MaxValue = 5,
+        Increment = 0.1,
         ValueChanged = (v) => _workspace.Renderer.InvalidateDisplay()
     };
 

@@ -75,7 +75,7 @@
             <StackPanel Visibility="{Binding EnableDE, Converter={StaticResource betterBooleanToVisibilityConverter}}" Background="{DynamicResource MaterialDesignDarkBackground}" Margin="8">
                 <local:ValueSlider Value="{Binding Renderer.DEMaxRadius}" SliderSettings="{Binding DEMaxRadiusSlider}"/>
                 <local:ValueSlider Value="{Binding Renderer.DEPower}" SliderSettings="{Binding DEPowerSlider}"/>
-                <local:ValueSlider Value="{Binding Renderer.DEThreshold}" SliderSettings="{Binding DEThresholdSlider}"/>
+                <local:ValueSlider Value="{Binding Renderer.DEMinRadius}" SliderSettings="{Binding DEMinRadiusSlider}"/>
             </StackPanel>
             <local:ValueSlider Value="{Binding Syntropy}" SliderSettings="{Binding SyntropySlider}"/>
             <local:ValueSlider Value="{Binding Ifs.Warmup}" SliderSettings="{Binding WarmupSlider}"/>

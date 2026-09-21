@@ -42,12 +42,30 @@ public sealed class RendererGL : IAsyncDisposable
     public bool EnablePerceptualUpdates { get; set; } = true;
 
     /// <summary>
-    /// Enable Density Estimation.
+    /// Whether to enable Density Estimation.
     /// </summary>
     public bool EnableDE { get; set; } = false;
-    public int DEMaxRadius { get; set; } = 9;
-    public double DEPower { get; set; } = 0.2;
-    public double DEThreshold { get; set; } = 0.4;
+
+    /// <summary>
+    /// Maximum kernel radius (in pixels) of the density estimation.
+    /// The kernel width of a pixel is <code>de_max_radius / density^de_power</code>, so this is the width of a pixel with a density of 1 hit.
+    /// 0 disables the density estimation (like flame's estimator_radius="0").
+    /// </summary>
+    public int DEMaxRadius { get; set; } = 20;
+
+    /// <summary>
+    /// Exponent of the kernel width decay (flame's estimator_curve, default 0.4).
+    /// Higher values keep dense areas sharper.
+    /// </summary>
+    public double DEPower { get; set; } = 0.4;
+
+    /// <summary>
+    /// Minimum kernel radius (in pixels, flame's estimator_minimum, default 0).
+    /// Forces all pixels to be blurred with at least this width, as an anti-aliasing technique.
+    /// </summary>
+    public double DEMinRadius { get; set; } = 0;
+
+    public DEKernelType DEKernelType { get; set; } = DEKernelType.Gaussian;
 
     /// <summary>
     /// Number of dispatches since accumulation reset.
@@ -164,6 +182,12 @@ public sealed class RendererGL : IAsyncDisposable
     private int _deProgramHandle;
     private int _offscreenFBOHandle;
     private int _renderTextureHandle;
+    //render targets for horizontal+vertical density estimation passes
+    private int _deFboHorizontalPass;
+    private int _deTextureHorizontalPass;
+    private int _deRadiusTextureHorizontalPass;
+    private int _deFboVerticalPass;
+    private int _deTextureVerticalPass;
     //ping-pong FBOs for post-fx chaining
     private int _postFxFboA;
     private int _postFxTextureA;
@@ -383,6 +407,13 @@ public sealed class RendererGL : IAsyncDisposable
         GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba32f, HistogramWidth, HistogramHeight, 0, PixelFormat.Rgba, PixelType.Float, new IntPtr(0));
         GL.BindTexture(TextureTarget.Texture2D, _postFxTextureB);
         GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba32f, HistogramWidth, HistogramHeight, 0, PixelFormat.Rgba, PixelType.Float, new IntPtr(0));
+        //resize density estimation pass textures
+        GL.BindTexture(TextureTarget.Texture2D, _deTextureHorizontalPass);
+        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba32f, HistogramWidth, HistogramHeight, 0, PixelFormat.Rgba, PixelType.Float, new IntPtr(0));
+        GL.BindTexture(TextureTarget.Texture2D, _deTextureVerticalPass);
+        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba32f, HistogramWidth, HistogramHeight, 0, PixelFormat.Rgba, PixelType.Float, new IntPtr(0));
+        GL.BindTexture(TextureTarget.Texture2D, _deRadiusTextureHorizontalPass);
+        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba32f, HistogramWidth, HistogramHeight, 0, PixelFormat.Rgba, PixelType.Float, new IntPtr(0));
         //resize display texture
         GL.ActiveTexture(TextureUnit.Texture0);
         GL.BindTexture(TextureTarget.Texture2D, _renderTextureHandle);
@@ -593,29 +624,54 @@ public sealed class RendererGL : IAsyncDisposable
     {
         if (!IsInitialized)
             throw NewNotInitializedException();
-        
+
         GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit);
 
+        uint maxDensity = 1 + (uint)(TotalIterations / (uint)(HistogramWidth * HistogramHeight));
+        bool de = EnableDE && DEMaxRadius > 0;
+
+        if (de)
+        {
+            //density estimation pass 1: horizontal blur of the log-scaled accumulation
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, _deFboHorizontalPass);
+            GL.UseProgram(_deProgramHandle);
+            GL.BindVertexArray(_vao);
+            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "de_pass"), 0);
+            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "de_max_radius"), (float)DEMaxRadius);
+            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "de_min_radius"), (float)DEMinRadius);
+            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "de_power"), (float)DEPower);
+            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "de_kernel"), (int)DEKernelType);
+            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "brightness"), (float)LoadedParams.Brightness);
+            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "max_density"), maxDensity);
+            GL.DrawArrays(PrimitiveType.TriangleStrip, 0, 4);
+
+            //density estimation pass 2: vertical blur
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, _deFboVerticalPass);
+            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "de_pass"), 1);
+            GL.ActiveTexture(TextureUnit.Texture0);
+            GL.BindTexture(TextureTarget.Texture2D, _deTextureHorizontalPass);
+            GL.ActiveTexture(TextureUnit.Texture1);
+            GL.BindTexture(TextureTarget.Texture2D, _deRadiusTextureHorizontalPass);
+            GL.DrawArrays(PrimitiveType.TriangleStrip, 0, 4);
+        }
+
+        //tonemapping
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _offscreenFBOHandle);
         GL.UseProgram(_tonemapProgramHandle);
         GL.BindVertexArray(_vao);
-        GL.Uniform1(GL.GetUniformLocation(_tonemapProgramHandle, "max_density"), 1 + (uint)(TotalIterations / (uint)(HistogramWidth * HistogramHeight)));//apo:*0.001//draw quad
+        GL.Uniform1(GL.GetUniformLocation(_tonemapProgramHandle, "de_enabled"), de ? 1 : 0);
+        GL.Uniform1(GL.GetUniformLocation(_tonemapProgramHandle, "max_density"), maxDensity);//apo:*0.001//draw quad
         GL.Uniform1(GL.GetUniformLocation(_tonemapProgramHandle, "brightness"), (float)LoadedParams.Brightness);
         GL.Uniform1(GL.GetUniformLocation(_tonemapProgramHandle, "inv_gamma"), (float)(1.0f / LoadedParams.Gamma));
         GL.Uniform1(GL.GetUniformLocation(_tonemapProgramHandle, "gamma_threshold"), (float)LoadedParams.GammaThreshold);
         GL.Uniform1(GL.GetUniformLocation(_tonemapProgramHandle, "vibrancy"), (float)LoadedParams.Vibrancy);
         GL.Uniform3(GL.GetUniformLocation(_tonemapProgramHandle, "bg_color"), LoadedParams.BackgroundColor.R / 255.0f, LoadedParams.BackgroundColor.G / 255.0f, LoadedParams.BackgroundColor.B / 255.0f);
-        GL.DrawArrays(PrimitiveType.TriangleStrip, 0, 4);
-
-        if (EnableDE)
+        if (de)
         {
-            GL.UseProgram(_deProgramHandle);
-            GL.BindVertexArray(_vao);
-            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "de_max_radius"), (float)DEMaxRadius);
-            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "de_power"), (float)DEPower);
-            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "de_threshold"), (float)DEThreshold);
-            GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "max_density"), 1 + (uint)(TotalIterations / (uint)(HistogramWidth * HistogramHeight)));//apo:*0.001
-            GL.DrawArrays(PrimitiveType.TriangleStrip, 0, 4);
+            GL.ActiveTexture(TextureUnit.Texture0);
+            GL.BindTexture(TextureTarget.Texture2D, _deTextureVerticalPass);
         }
+        GL.DrawArrays(PrimitiveType.TriangleStrip, 0, 4);
 
         ApplyPostFxPasses();
 
@@ -834,7 +890,6 @@ public sealed class RendererGL : IAsyncDisposable
 
     private void InitDEPass()
     {
-
         var resource = typeof(RendererGL).GetTypeInfo().Assembly.GetManifestResourceStream(_shadersPath + "de.frag.shader");
         string deShaderSource = new StreamReader(resource).ReadToEnd();
         //compile de shader
@@ -863,9 +918,54 @@ public sealed class RendererGL : IAsyncDisposable
         GL.DetachShader(_deProgramHandle, deShaderH);
         GL.DeleteShader(deShaderH);
 
-        GL.UseProgram(_deProgramHandle);
-        GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "histogram_tex"), 0);
+        //render targets for the two de passes (textures resized in UpdateHistogramResolution)
+        //horizontal pass: log-scaled value plus a second attachment carrying the kernel radius for the vertical pass
+        _deFboHorizontalPass = GL.GenFramebuffer();
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _deFboHorizontalPass);
+        _deTextureHorizontalPass = GL.GenTexture();
+        GL.ActiveTexture(TextureUnit.Texture0);
+        GL.BindTexture(TextureTarget.Texture2D, _deTextureHorizontalPass);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMinFilter.Nearest);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToBorder);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToBorder);
+        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba32f, HistogramWidth, HistogramHeight, 0, PixelFormat.Rgba, PixelType.Float, new IntPtr(0));
+        GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, _deTextureHorizontalPass, 0);
+        _deRadiusTextureHorizontalPass = GL.GenTexture();
+        GL.BindTexture(TextureTarget.Texture2D, _deRadiusTextureHorizontalPass);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMinFilter.Nearest);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToBorder);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToBorder);
+        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba32f, HistogramWidth, HistogramHeight, 0, PixelFormat.Rgba, PixelType.Float, new IntPtr(0));
+        GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment1, TextureTarget.Texture2D, _deRadiusTextureHorizontalPass, 0);
+        //explicitly set both draw buffers (some drivers do not draw to the second attachment by default)
+        GL.DrawBuffers(2, [DrawBuffersEnum.ColorAttachment0, DrawBuffersEnum.ColorAttachment1]);
+        if (GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != FramebufferErrorCode.FramebufferComplete)
+            throw new Exception("DE Frame Buffer Error");
 
+        //vertical pass: final color, single attachment
+        _deFboVerticalPass = GL.GenFramebuffer();
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _deFboVerticalPass);
+        _deTextureVerticalPass = GL.GenTexture();
+        GL.BindTexture(TextureTarget.Texture2D, _deTextureVerticalPass);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMinFilter.Nearest);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToBorder);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToBorder);
+        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba32f, HistogramWidth, HistogramHeight, 0, PixelFormat.Rgba, PixelType.Float, new IntPtr(0));
+        GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, _deTextureVerticalPass, 0);
+        GL.DrawBuffers(1, [DrawBuffersEnum.ColorAttachment0]);
+        if (GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != FramebufferErrorCode.FramebufferComplete)
+            throw new Exception("DE Frame Buffer Error");
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _offscreenFBOHandle);
+
+        GL.UseProgram(_deProgramHandle);
+        GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "pass_0_output_color"), 0);
+        GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "pass_0_output_radius"), 1);
+        GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "fixed_point_scale"), FixedPointScale);
+        GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "width"), HistogramWidth);
+        GL.Uniform1(GL.GetUniformLocation(_deProgramHandle, "height"), HistogramHeight);
     }
 
     private void InitVertexShader()
@@ -932,6 +1032,7 @@ public sealed class RendererGL : IAsyncDisposable
 
         GL.UseProgram(_tonemapProgramHandle);
         GL.Uniform1(GL.GetUniformLocation(_tonemapProgramHandle, "fixed_point_scale"), FixedPointScale);
+        GL.Uniform1(GL.GetUniformLocation(_tonemapProgramHandle, "de_result"), 0);
     }
 
     /// <summary>

@@ -5,6 +5,7 @@ layout(location = 0) out vec4 color;
 
 uniform int width;
 uniform int height;
+uniform int de_enabled = 0;
 uniform uint max_density;
 uniform float brightness;
 uniform float inv_gamma;
@@ -12,6 +13,8 @@ uniform float gamma_threshold;
 uniform float vibrancy;
 uniform vec3 bg_color;
 uniform float fixed_point_scale;
+
+uniform sampler2D de_result;
 
 layout(std140, binding = 1) buffer staging_histogram_buffer
 {
@@ -31,9 +34,10 @@ float log10(float x)
 //log density scaling
 vec4 logscale(vec4 acc)
 {
+	if (acc.w <= 0.0)
+		return vec4(0.0);
 	float ls = log10(1.0 + brightness * acc.w / max_density) / acc.w;
-	vec4 lh = acc * ls;
-	return lh;
+	return acc * ls;
 }
 
 //tonemapping algo based on Apophysis
@@ -41,6 +45,9 @@ vec4 tonemap(vec4 fp)
 {
 	//xyz: accumulated color (log)
 	//w: how many times this pixel was hit (log)
+
+	if (fp.w <= 0.0)
+		return vec4(bg_color, 0.0);
 
 	//gamma linearization
 	float funcval = 0.0;
@@ -71,13 +78,17 @@ vec4 tonemap(vec4 fp)
 
 void main(void)
 {
-	int px = int(gl_FragCoord.x);
-	int py = int(gl_FragCoord.y);
-	vec2 uv = vec2(gl_FragCoord.x/float(width),gl_FragCoord.y/float(height));
-	int pxi = px+py*width;
+	vec4 c;
+	if (de_enabled == 1)
+		c = texture(de_result, gl_FragCoord.xy / vec2(float(width), float(height)));
+	else
+	{//no density estimation -> use histogram directly
+	    int pxi = int(gl_FragCoord.x) + int(gl_FragCoord.y) * width;
+		c = histogram[pxi] + vec4(histogram_staging[pxi]) / fixed_point_scale;
+		c = logscale(c);
+	}
 
-	vec4 c = histogram[pxi] + vec4(histogram_staging[pxi]) / fixed_point_scale;
-	c = logscale(c);
 	c = tonemap(c);
+
 	color = c;
 }
