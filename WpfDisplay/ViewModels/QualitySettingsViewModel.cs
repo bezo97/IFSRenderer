@@ -19,7 +19,7 @@ public partial class QualitySettingsViewModel : ObservableObject
     public IReadOnlyDictionary<string, int[]> ResolutionPresets => _workspace.ResolutionPresets;
 
     [ObservableProperty] private bool _isResolutionLinked;
-    public string MaxFilterRadiusLabel => "Filter Radius" + (_workspace.Renderer.MaxFilterRadius > 0 ? "" : " (Off)");
+    public string JitterRadiusLabel => "Jitter" + (_workspace.Renderer.JitterMaxRadius > 0 ? "" : " (Off)");
     public bool IsFinalRenderingMode
     {
         get => _workspace.IsFinalRenderingMode;
@@ -143,18 +143,18 @@ public partial class QualitySettingsViewModel : ObservableObject
         ValueChanged = (v) => _workspace.Renderer.InvalidateHistogramBuffer()
     };
 
-    private ValueSliderSettings _maxFilterRadius;
-    public ValueSliderSettings MaxFilterRadiusSlider => _maxFilterRadius ??= new()
+    private ValueSliderSettings _jitter;
+    public ValueSliderSettings JitterRadiusSlider => _jitter ??= new()
     {
-        Label = "Filter Radius",
+        Label = "Jitter",
         DefaultValue = 0,
         MinValue = 0,
-        MaxValue = 3,
-        Increment = 1,
+        MaxValue = 300,
+        Increment = 50,
         ValueChanged = (v) =>
         {
             _workspace.Renderer.InvalidateHistogramBuffer();
-            OnPropertyChanged(nameof(MaxFilterRadiusLabel));
+            OnPropertyChanged(nameof(JitterRadiusLabel));
         }
     };
 
@@ -217,18 +217,19 @@ public partial class QualitySettingsViewModel : ObservableObject
 
     private void SetPreviewRenderSettings()
     {
+        Renderer.JitterMaxRadius = 0;
+        Renderer.SplatMethod = SplatMethod.NearestBin;
         _workspace.Renderer.SetHistogramScaleToDisplay();
-        Renderer.MaxFilterRadius = 0;
         OnPropertyChanged(nameof(Renderer));
         OnPropertyChanged(nameof(PreviewResolutionText));
     }
 
     private void SetFinalRenderSettings()
     {
-        Renderer.MaxFilterRadius = 3;
+        Renderer.SplatMethod = SplatMethod.Bilinear;
         _workspace.Renderer.SetHistogramScale(1.0);
         OnPropertyChanged(nameof(Renderer));
         OnPropertyChanged(nameof(PreviewResolutionText));
-        OnPropertyChanged(nameof(MaxFilterRadiusLabel));
+        OnPropertyChanged(nameof(JitterRadiusLabel));
     }
 }

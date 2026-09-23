@@ -139,11 +139,12 @@ public sealed class RendererGL : IAsyncDisposable
     /// </summary>
     public ulong TotalIterations { get; private set; } = 0;
 
+    public SplatMethod SplatMethod { get; set; } = SplatMethod.NearestBin;
     /// <summary>
     /// Maximum radius of the spatial filter.
     /// Higher values are slow to render.
     /// </summary>
-    public int MaxFilterRadius { get; set; } = 0;
+    public double JitterMaxRadius { get; set; } = 0;//maximum jitter in pixels (0: no jitter)
     public double HistogramScale { get; private set; } = 1.0;
     /// <summary>
     /// Seed value used to generate random numbers. Recommended to change this for each animation frame.
@@ -471,10 +472,11 @@ public sealed class RendererGL : IAsyncDisposable
                 palettecnt = LoadedParams.Palette.Colors.Count,
                 entropy = (float)LoadedParams.Entropy,
                 warmup = LoadedParams.Warmup,
-                max_filter_radius = MaxFilterRadius,
+                splat_method = (int)SplatMethod,
+                jitter_max_radius = (float)JitterMaxRadius,
                 mark_area_in_focus = MarkAreaInFocus ? 1 : 0
             };
-            GL.NamedBufferSubData(_settingsBufferHandle, 0, Marshal.SizeOf(typeof(SettingsStruct)), ref settings);
+            GL.NamedBufferSubData(_settingsBufferHandle, 0, Marshal.SizeOf<SettingsStruct>(), ref settings);
 
         }
 
@@ -518,11 +520,11 @@ public sealed class RendererGL : IAsyncDisposable
             }
 
             if (its.Count == _iteratorsBufferSize)
-                GL.NamedBufferSubData(_iteratorsBufferHandle, 0, _iteratorsBufferSize * Marshal.SizeOf(typeof(IteratorStruct)), its.ToArray());
+                GL.NamedBufferSubData(_iteratorsBufferHandle, 0, _iteratorsBufferSize * Marshal.SizeOf<IteratorStruct>(), its.ToArray());
             else
             {//resize buffer when number of iterators change
                 _iteratorsBufferSize = its.Count;
-                GL.NamedBufferData(_iteratorsBufferHandle, _iteratorsBufferSize * Marshal.SizeOf(typeof(IteratorStruct)), its.ToArray(), BufferUsageHint.DynamicDraw);
+                GL.NamedBufferData(_iteratorsBufferHandle, _iteratorsBufferSize * Marshal.SizeOf<IteratorStruct>(), its.ToArray(), BufferUsageHint.DynamicDraw);
             }
 
             if (allRealParams.Count == _realParametersBufferSize)
@@ -1292,7 +1294,7 @@ if (iter.tfId == {tfIndex})
 
         //bind and allocate fixed-size buffers
         GL.BindBuffer(BufferTarget.UniformBuffer, _settingsBufferHandle);
-        GL.BufferData(BufferTarget.UniformBuffer, Marshal.SizeOf(typeof(SettingsStruct)), IntPtr.Zero, BufferUsageHint.StreamDraw);
+        GL.BufferData(BufferTarget.UniformBuffer, Marshal.SizeOf<SettingsStruct>(), IntPtr.Zero, BufferUsageHint.StreamDraw);
 
         //bind varying-size buffers to targets, without allocation
         GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _pointsBufferHandle);

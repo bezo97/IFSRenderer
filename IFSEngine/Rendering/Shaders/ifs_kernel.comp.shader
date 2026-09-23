@@ -66,6 +66,11 @@ layout(std140, binding = 1) coherent buffer staging_histogram_buffer
 	uvec4 histogram_staging[];
 };
 
+layout(std140, binding = 2) readonly buffer histogram_buffer
+{
+	vec4 histogram[];
+};
+
 //Uniform Buffer Objects
 //read-only, fixed size
 
@@ -80,13 +85,8 @@ layout(std140, binding = 2) uniform settings_ubo
 
 	int warmup;
 	float entropy;
-	int max_filter_radius;
-	int padding0;
-
-	int filter_method;
-	float filter_param0;
-	float filter_param1;
-	float filter_param2;
+	int splat_method;//0: nearest, 1: bilinear (tent), 2: stochastic bilinear
+	float jitter_max_radius;//maximum jitter in pixels, 0: no jitter
 } settings;
 
 layout(std140, binding = 3) uniform iterators_ubo
@@ -419,41 +419,11 @@ p_state reset_state(uint workgroup_hash_next, inout uint invocation_hash_next)
 	return p;
 }
 
-//Based on: https://pixinsight.com/doc/docs/InterpolationAlgorithms/InterpolationAlgorithms.html
-float sinc(float x)
+void accumulate_hit(ivec2 bin, vec4 color)
 {
-	if (x==0.0)
-		return 1.0;
-	return sin(PI * x) / (PI * x);
-}
-float Lanczos(float x, int n)
-{
-	//n>0
-	if (abs(x) <= float(n))
-		return sinc(x) * sinc(x / float(n));
-	return 0.0;
-}
-
-float Mitchell_Netravali(float x /*,B, C*/)
-{
-	//const float B = 1.0 / 3.0;
-	//const float C = 1.0 / 3.0;
-	//best when B + 2*C = 1
-	const float B = 0.35f;
-	const float C = 0.325f;
-
-	float a = abs(x);
-	if (a < 1.0)
-		return ((12.0 - 9.0 * B - 6.0 * C) * (a * a * a) + (-18.0 + 12.0 * B + 6.0 * C) * (a * a) + 6.0 - 2.0 * B) / 6.0;
-	else if (1.0 <= a && a < 2.0)
-		return ((-B - 6.0 * C) * (a * a * a) + (6.0 * B + 30.0 * C) * (a * a) + (-12.0 * B - 48.0 * C) * a + 8.0 * B + 24.0 * C) / 6.0;
-	else
-		return 0.0;
-}
-
-void accumulate_hit(ivec2 proj, vec4 color)
-{
-	int ipx = proj.x + proj.y * width;//pixel index
+	if (bin.x < 0 || bin.x >= width || bin.y < 0 || bin.y >= height)
+		return;
+	int ipx = bin.x + bin.y * width;//pixel index
 	uvec4 q = uvec4(color * fixed_point_scale);//quantize to accumulate as uint
 	atomicAdd(histogram_staging[ipx].x, q.x);
 	atomicAdd(histogram_staging[ipx].y, q.y);
@@ -513,10 +483,9 @@ void main() {
         
         float defocus;
         float projection_weight;
-		vec2 projf = project(settings.camera, p.pos.xyz, invocation_hash_cnt, defocus, projection_weight);
-        if (projf.x == -2.0)
+		vec2 splat_pos = project(settings.camera, p.pos.xyz, invocation_hash_cnt, defocus, projection_weight);
+        if (splat_pos.x == -2.0)
             continue;//out of frame
-        ivec2 proj = ivec2(int(round(projf.x)), int(round(projf.y)));
 
 		vec4 color = vec4(getPaletteColor(p.color_index), selected_iterator.opacity);
 
@@ -537,32 +506,40 @@ void main() {
 
 		color.xyz *= color.w;
 
-		if (settings.max_filter_radius > 0/* && proj.x>width/2*/)
-		{
-			//TODO: determine filter_radius based on settings.filter_method
-			const int filter_radius = int(settings.max_filter_radius);
-
-			//for (int ax = -filter_radius; ax <= filter_radius; ax++)
-			int ax = -filter_radius + int(random(invocation_hash_cnt) * 2 * filter_radius);
-			{
-				//for (int ay = -filter_radius; ay <= filter_radius; ay++)
-				int ay = -filter_radius + int(random(invocation_hash_cnt) * 2 * filter_radius);
-				{
-					ivec2 nb = proj + ivec2(ax, ay);
-					float pd = distance(vec2(nb), projf);
-
-					//TODO: use settings.filter_method to pick one
-					//float aw = max(0.0, 1.0-pd);
-					//float aw = max(0.0, Lanczos(pd, 2));
-					float aw = max(0.0, Mitchell_Netravali(pd)) * filter_radius * filter_radius * 2 * 2;
-					if (nb.x >= 0 && nb.x < width && nb.y >= 0 && nb.y < height)
-						accumulate_hit(nb, aw * color);
-				}
-			}
+		if (settings.jitter_max_radius > 0.0)
+		{//jitter enabled
+            float bin_density = histogram[ivec2(floor(splat_pos)).x + ivec2(floor(splat_pos)).y * width].w;
+            if(bin_density > 0.0)
+            {
+			    float jitter_angle = TWOPI * random(invocation_hash_cnt);
+			    float jitter_radius = settings.jitter_max_radius * pow(random(invocation_hash_cnt), 2.0);
+                jitter_radius /= 1.0 + bin_density/10.0; //reduce jitter as density increases. TODO: experiment with different functions here
+			    vec2 jitter = jitter_radius * vec2(cos(jitter_angle), sin(jitter_angle));
+			    splat_pos += jitter;
+            }
 		}
-		else
-		{
-			accumulate_hit(proj, color);
+
+        //splat
+		if (settings.splat_method == 0)
+        {//nearest bin
+			accumulate_hit(ivec2(floor(splat_pos + 0.5)), color);
+        }
+		else if (settings.splat_method == 1)
+        {//bilinear (tent), 4x writes
+            ivec2 bin0 = ivec2(floor(splat_pos));
+            vec2 frac_pos = splat_pos - vec2(bin0);
+            accumulate_hit(bin0, color * (1.0 - frac_pos.x) * (1.0 - frac_pos.y));
+            accumulate_hit(bin0 + ivec2(1, 0), color * frac_pos.x * (1.0 - frac_pos.y));
+            accumulate_hit(bin0 + ivec2(0, 1), color * (1.0 - frac_pos.x) * frac_pos.y);
+            accumulate_hit(bin0 + ivec2(1, 1), color * frac_pos.x * frac_pos.y);
+        }
+        else if (settings.splat_method == 2)
+		{//stochastic bilinear (tent)
+			ivec2 bin0 = ivec2(floor(splat_pos));
+			vec2 frac_pos = splat_pos - vec2(bin0);
+			bin0.x += random(invocation_hash_cnt) < frac_pos.x ? 1 : 0;
+			bin0.y += random(invocation_hash_cnt) < frac_pos.y ? 1 : 0;
+			accumulate_hit(bin0, color);
 		}
 	
 	}

@@ -65,11 +65,10 @@
                     </MenuItem>
                 </Menu>
             </Grid>
-            <local:ValueSlider Value="{Binding Renderer.MaxFilterRadius}" SliderSettings="{Binding MaxFilterRadiusSlider}" Label="{Binding MaxFilterRadiusLabel}" Margin="4"/>
+            <local:ValueSlider Value="{Binding Renderer.JitterMaxRadius}" SliderSettings="{Binding JitterRadiusSlider}" Label="{Binding JitterRadiusLabel}" Margin="4"/>
         </StackPanel>
         <Separator Style="{StaticResource MaterialDesignSeparator}"/>
         <local:ValueSlider Value="{Binding Ifs.TargetIterationLevel}" SliderSettings="{Binding TargetIterationLevelSlider}" Margin="4"/>
-        <Separator Style="{StaticResource MaterialDesignSeparator}"/>
         <StackPanel Margin="4">
             <CheckBox IsChecked="{Binding EnableDE}" ToolTip="Using density estimation.">Noise reduction</CheckBox>
             <StackPanel Visibility="{Binding EnableDE, Converter={StaticResource betterBooleanToVisibilityConverter}}" Background="{DynamicResource MaterialDesignDarkBackground}" Margin="8">

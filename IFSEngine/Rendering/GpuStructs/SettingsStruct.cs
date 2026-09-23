@@ -13,11 +13,6 @@ internal struct SettingsStruct
 
     internal int warmup;//initial skipping / fuse
     internal float entropy;
-    internal int max_filter_radius;
-    internal int padding0;
-
-    internal int filter_method;
-    internal float filter_param0;
-    internal float filter_param1;
-    internal float filter_param2;
+    internal int splat_method;//0: nearest bin, 1: bilinear (tent) over 4 bins, 2: stochastic bilinear
+    internal float jitter_max_radius;//maximum jitter in pixels, 0: no jitter
 }
