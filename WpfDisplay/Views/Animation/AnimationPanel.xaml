@@ -129,25 +129,37 @@
             </StackPanel>
         </ScrollViewer>
         <ScrollViewer Grid.Column="2" Grid.Row="1" Grid.RowSpan="2" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Visible">
-            <Grid Width="{Binding SheetWidth}" HorizontalAlignment="Left">
+            <Grid MinWidth="{Binding SheetWidth}" HorizontalAlignment="Left">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="30"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <Grid Grid.Row="0" Background="#333333" Cursor="SizeWE"
-                      MouseMove="TimeScrubber_MouseMove" 
-                      MouseDown="TimeScrubber_MouseMove"
-                      MouseWheel="TimeScrubber_MouseWheel">
+                <Grid Grid.Row="0" HorizontalAlignment="Left">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
                     <!--Time scrubber-->
-                    <Grid IsHitTestVisible="False">
-                        <Grid Background="#111111"/>
-                        <Grid>
-                            <Grid.Background>
-                                <ImageBrush x:Name="scrubberAudioBarsImageBrush" Stretch="None" AlignmentX="Left" AlignmentY="Top"/>
-                            </Grid.Background>
+                    <Grid Grid.Column="0" Width="{Binding SheetWidth}" Background="#111111" Cursor="SizeWE"
+                          MouseMove="TimeScrubber_MouseMove" 
+                          MouseDown="TimeScrubber_MouseMove"
+                          MouseWheel="TimeScrubber_MouseWheel">
+                        <Grid IsHitTestVisible="False">
+                            <Grid>
+                                <Grid.Background>
+                                    <ImageBrush x:Name="scrubberAudioBarsImageBrush" Stretch="None" AlignmentX="Left" AlignmentY="Top"/>
+                                </Grid.Background>
+                            </Grid>
+                            <Grid x:Name="scrubberTicksGrid" Background="{StaticResource linesBrush}"/>
                         </Grid>
-                        <Grid x:Name="scrubberTicksGrid" Background="{StaticResource linesBrush}"/>
                     </Grid>
+                    <CheckBox Grid.Column="1" VerticalAlignment="Stretch" Margin="16 0"
+                                  Style="{StaticResource MaterialDesignCheckBox}"
+                                  IsChecked="{Binding IsLooping}"
+                                  IsEnabled="{Binding IsExportingFrames, Converter={StaticResource invertBooleanConverter}}"
+                                  ToolTip="Turn on to interpolate between the last and first keyframes to create a looped animation. (No effect if you placed keyframes at the very beginning and end of the timeline.) ">
+                        Loop
+                    </CheckBox>
                 </Grid>
                 <ScrollViewer x:Name="sheetScroller" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Hidden">
                     <ItemsControl ItemsSource="{Binding Channels}" AlternationCount="2">
@@ -160,6 +172,7 @@
                             <DataTemplate>
                                 <Grid x:Name="alternatingBackgroundGrid2" 
                                       Width="{Binding DataContext.SheetWidth, ElementName=animationPanel}"
+                                      HorizontalAlignment="Left"
                                       MouseUp="Channel_MouseUp" MouseDown="Dopesheet_MouseDown">
                                     <Grid.ContextMenu>
                                         <ContextMenu>
@@ -202,6 +215,7 @@
                     </ItemsControl>
                 </ScrollViewer>
                 <Grid Grid.Row="1"
+                      Width="{Binding SheetWidth}" HorizontalAlignment="Left"
                       Visibility="{Binding EditedChannel, Converter={StaticResource nullVisibilityConverter}}"
                       Background="#333333">
                     <local:CurveEditor DataContext="{Binding EditedChannel}"/>

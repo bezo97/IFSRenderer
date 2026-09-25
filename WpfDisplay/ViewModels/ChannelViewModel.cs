@@ -156,7 +156,7 @@ public partial class ChannelViewModel : ObservableObject
         if (!AnimationVM.KeyframeInsertPosition.HasValue) throw new InvalidOperationException();
         AnimationVM.Workspace.TakeSnapshot();
         var keyframePosition = TimeOnly.FromTimeSpan(TimeSpan.FromSeconds(AnimationVM.KeyframeInsertPosition.Value));
-        var eval = channel.EvaluateAt(AnimationVM.KeyframeInsertPosition.Value);
+        var eval = channel.EvaluateAt(AnimationVM.KeyframeInsertPosition.Value, AnimationVM.LoopPeriod);
         AnimationVM.AddOrUpdateChannel(Name, Path, eval, keyframePosition);
         AnimationVM.KeyframeInsertPosition = null;
     }

@@ -219,10 +219,11 @@ public class IFS
 
     public void EvaluateAt(TimeOnly t)
     {
+        double? loopPeriod = Dopesheet.IsLooping ? Dopesheet.Length.TotalSeconds : null;
 
         foreach (var (path, channel) in Dopesheet.Channels)
         {
-            var val = channel.EvaluateAt(t.ToTimeSpan() / TimeSpan.FromSeconds(1));
+            var val = channel.EvaluateAt(t.ToTimeSpan() / TimeSpan.FromSeconds(1), loopPeriod);
 
             NestedReflectionHelper.SetMemberValueByPath(this, path, val);
 

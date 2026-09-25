@@ -10,6 +10,11 @@ public class Dopesheet
     public TimeSpan Length { get; set; } = TimeSpan.FromSeconds(10);
     public int Fps { get; set; } = 30;
 
+    /// <summary>
+    /// When true, frames before the first keyframe and after the last keyframe will be extrapolated in a way to make the animation loop seamlessly.
+    /// </summary>
+    public bool IsLooping { get; set; } = false;
+
     private double keyframeEpsilon => 0.99 / Fps;
 
     public void AddOrUpdateChannel(string name, string path, TimeOnly time, double value)

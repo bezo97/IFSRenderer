@@ -146,7 +146,26 @@ public partial class AnimationViewModel : ObservableObject
     {
         if (!Workspace.Ifs.Dopesheet.Channels.TryGetValue(path, out var channel))
             return false;
-        return Math.Abs(channel.EvaluateAt(CurrentTimeSeconds) - value) > 0.001;
+        return Math.Abs(channel.EvaluateAt(CurrentTimeSeconds, LoopPeriod) - value) > 0.001;
+    }
+
+    /// <summary>
+    /// The period the channels are evaluated with when the animation is looping, otherwise null.
+    /// </summary>
+    public double? LoopPeriod => Workspace.Ifs.Dopesheet.IsLooping ? Workspace.Ifs.Dopesheet.Length.TotalSeconds : null;
+
+    public bool IsLooping
+    {
+        get => Workspace.Ifs.Dopesheet.IsLooping;
+        set
+        {
+            Workspace.TakeSnapshot();
+            Workspace.Ifs.Dopesheet.IsLooping = value;
+            OnPropertyChanged(nameof(IsLooping));
+            Workspace.Ifs.EvaluateAt(CurrentTime);
+            Workspace.Renderer.InvalidateParamsBuffer();
+            Workspace.RaiseAnimationFrameChanged();
+        }
     }
 
     public double ClipLength
@@ -157,6 +176,12 @@ public partial class AnimationViewModel : ObservableObject
             Workspace.Ifs.Dopesheet.Length = TimeSpan.FromSeconds(value);
             OnPropertyChanged(nameof(ClipLength));
             OnPropertyChanged(nameof(SheetWidth));
+            if (Workspace.Ifs.Dopesheet.IsLooping)//the length of the loop changes its phase, so the current frame has to be evaluated again
+            {
+                Workspace.Ifs.EvaluateAt(CurrentTime);
+                Workspace.Renderer.InvalidateParamsBuffer();
+                Workspace.RaiseAnimationFrameChanged();
+            }
         }
     }
 
