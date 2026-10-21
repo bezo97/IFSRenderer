@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 ### Added
  - The transform of an existing node can be changed in the node editor.
 
+### Fixed
+ - Fix rounding error in calculating the animation frame index.
+ 
 ## [1.5.0] - 2026-06-28
 ### Added
  - Post-processing effects

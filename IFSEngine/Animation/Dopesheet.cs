@@ -9,6 +9,8 @@ public class Dopesheet
     public Dictionary<string, Channel> Channels { get; init; } = [];
     public TimeSpan Length { get; set; } = TimeSpan.FromSeconds(10);
     public int Fps { get; set; } = 30;
+    public TimeSpan Timestep => TimeSpan.FromSeconds(1.0 / Fps);
+    public int FrameCount => (int)(Length.Ticks / Timestep.Ticks) + 1;
 
     /// <summary>
     /// When true, frames before the first keyframe and after the last keyframe will be extrapolated in a way to make the animation loop seamlessly.

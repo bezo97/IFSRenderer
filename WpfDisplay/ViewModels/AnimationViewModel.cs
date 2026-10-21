@@ -64,7 +64,7 @@ public partial class AnimationViewModel : ObservableObject
         workspace.DopesheetChanged += (s, e) => ReloadDopesheet();
         workspace.Renderer.TargetIterationReached += OnFrameFinishedRendering;
         workspace.ParamSourceRemoved += OnParamSourceRemoved;
-        _realtimePlayer = new Timer(TimeSpan.FromSeconds(1.0 / workspace.Ifs.Dopesheet.Fps).TotalMilliseconds);
+        _realtimePlayer = new Timer(workspace.Ifs.Dopesheet.Timestep.TotalMilliseconds);
         _realtimePlayer.Elapsed += OnPlayerTick;
         _realtimePlayer.AutoReset = true;
 
@@ -89,7 +89,7 @@ public partial class AnimationViewModel : ObservableObject
         set
         {
             Workspace.Ifs.Dopesheet.Fps = (int)value;
-            _realtimePlayer.Interval = TimeSpan.FromSeconds(1.0 / Workspace.Ifs.Dopesheet.Fps).TotalMilliseconds;
+            _realtimePlayer.Interval = Workspace.Ifs.Dopesheet.Timestep.TotalMilliseconds;
             CurrentTimeIncrement = 1 / value;
         }
     }
@@ -251,7 +251,7 @@ public partial class AnimationViewModel : ObservableObject
     /// <returns>True when there is no next frame.</returns>
     private bool JumpToNextFrame()
     {
-        var nextTimestep = CurrentTime.Add(TimeSpan.FromSeconds(1.0 / Workspace.Ifs.Dopesheet.Fps));
+        var nextTimestep = CurrentTime.Add(Workspace.Ifs.Dopesheet.Timestep);
         var lastFrame = nextTimestep.ToTimeSpan() > Workspace.Ifs.Dopesheet.Length;
         if (lastFrame)
         {
@@ -425,7 +425,7 @@ public partial class AnimationViewModel : ObservableObject
         if (IsExportingFrames && _saveFramesPath is not null)
         {
             var frameFileExtension = Workspace.IsRawFrameExportEnabled ? "exr" : "png";
-            var frameNr = (int)(CurrentTime.ToTimeSpan().TotalSeconds * Workspace.Ifs.Dopesheet.Fps);
+            var frameNr = (int)Math.Round(CurrentTime.ToTimeSpan().TotalSeconds * Workspace.Ifs.Dopesheet.Fps, MidpointRounding.AwayFromZero);
             var framePath = Path.Combine(_saveFramesPath, $"{Workspace.Ifs.Title}-{frameNr:D6}.{frameFileExtension}"); //TODO: filter invalid chars
 
             if (!Workspace.IsRawFrameExportEnabled)
@@ -454,8 +454,7 @@ public partial class AnimationViewModel : ObservableObject
             }
             else
             {
-                var totalFrames = Workspace.Ifs.Dopesheet.Length.TotalSeconds * Workspace.Ifs.Dopesheet.Fps;
-                Workspace.UpdateStatusText($"Exported frame '{framePath}' ({frameNr + 1}/{totalFrames})");
+                Workspace.UpdateStatusText($"Exported frame '{framePath}' ({frameNr + 1}/{Workspace.Ifs.Dopesheet.FrameCount})");
             }
         }
     }
