@@ -190,24 +190,66 @@ public class IFS
             Dopesheet.Channels.Remove(channel.Key);
     }
 
+    /// <summary>
+    /// Changes the transform of an existing iterator. Parameters are reset to the new transform's defaults and
+    /// animation channels that referred to parameters of the previous transform are removed.
+    /// </summary>
+    public void ChangeIteratorTransform(Iterator iterator, TransformPlugin newTransform)
+    {
+        if (!iterators.Contains(iterator))
+            throw new InvalidOperationException($"Unable to change the transform of Iterator (Id: {iterator.Id}), it does not belong to this IFS.");
+        if (Equals(iterator.Transform, newTransform))
+            return;
+        var previousTransform = iterator.Transform;
+        iterator.ChangeTransform(newTransform);
+        RemoveDroppedParameterChannels(iterator, previousTransform.RealParams.Keys, previousTransform.Vec3Params.Keys);
+    }
+
+    /// <summary>
+    /// Removes the animation channels of the plugin parameters that were dropped when the plugin of a source changed.
+    /// Channels of other parameters and of built-in properties (such as Mix) are kept.
+    /// </summary>
+    /// <param name="source">The source whose parameters have changed.</param>
+    /// <param name="previousRealParams">Real parameter names before the change.</param>
+    /// <param name="previousVec3Params">Vec3 parameter names before the change.</param>
+    private void RemoveDroppedParameterChannels(IParamSource source, IEnumerable<string> previousRealParams, IEnumerable<string> previousVec3Params)
+    {
+        foreach (string parameter in previousRealParams.Except(source.RealParams.Keys))
+            Dopesheet.Channels.Remove(ChannelPath.RealParam(source, parameter));
+
+        foreach (string parameter in previousVec3Params.Except(source.Vec3Params.Keys))
+        {
+            Dopesheet.Channels.Remove(ChannelPath.Vec3Param(source, parameter, "X"));
+            Dopesheet.Channels.Remove(ChannelPath.Vec3Param(source, parameter, "Y"));
+            Dopesheet.Channels.Remove(ChannelPath.Vec3Param(source, parameter, "Z"));
+        }
+    }
+
     public void ReloadPlugins(IEnumerable<TransformPlugin> transforms, IEnumerable<EffectPlugin> effects)
     {
+        //ignore plugin version checking here so they are updated.
+        //leave old plugin if a newer version is not found
+
         foreach (var iterator in iterators.ToList())
         {
-            //ignore plugin version checking here so they are updated.
             var newtf = transforms.FirstOrDefault(tf => tf.Name == iterator.Transform.Name);
             if (newtf != null)
+            {
+                var oldtf = iterator.Transform;
                 iterator.SetTransform(newtf);
-            //leave old plugin if a newer version is not found
+                RemoveDroppedParameterChannels(iterator, oldtf.RealParams.Keys, oldtf.Vec3Params.Keys);
+            }
         }
 
         foreach (var layer in PostEffects.ToList())
         {
-            //ignore plugin version checking here so they are updated.
             var newfx = effects.FirstOrDefault(fx => fx.Name == layer.Effect.Name);
             if (newfx != null)
+            {
+                var oldfx = layer.Effect;
                 layer.SetEffect(newfx);
-            //leave old plugin if a newer version is not found
+                RemoveDroppedParameterChannels(layer, oldfx.RealParams.Keys, oldfx.Vec3Params.Keys);
+            }
         }
     }
 

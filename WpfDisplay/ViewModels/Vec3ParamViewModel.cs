@@ -1,5 +1,6 @@
 ﻿using System.Numerics;
 
+using IFSEngine.Animation;
 using IFSEngine.Model;
 
 using WpfDisplay.Models;
@@ -35,7 +36,7 @@ public partial class Vec3ParamViewModel : ParamViewModelBase<Vector3>
         IsLabelShown = false,
         DefaultValue = source.Vec3ParamDefaults[Name].X,
         Increment = 0.001,
-        AnimationPath = $"{source.ParamPathPrefix}.Vec3Params.[{Name}].X",
+        AnimationPath = ChannelPath.Vec3Param(source, Name, "X"),
         ValueWillChange = workspace.TakeSnapshot,
         ValueChanged = (_) => InvalidateRenderer()
     };
@@ -47,7 +48,7 @@ public partial class Vec3ParamViewModel : ParamViewModelBase<Vector3>
         IsLabelShown = false,
         DefaultValue = source.Vec3ParamDefaults[Name].Y,
         Increment = 0.001,
-        AnimationPath = $"{source.ParamPathPrefix}.Vec3Params.[{Name}].Y",
+        AnimationPath = ChannelPath.Vec3Param(source, Name, "Y"),
         ValueWillChange = workspace.TakeSnapshot,
         ValueChanged = (_) => InvalidateRenderer()
     };
@@ -59,7 +60,7 @@ public partial class Vec3ParamViewModel : ParamViewModelBase<Vector3>
         IsLabelShown = false,
         DefaultValue = source.Vec3ParamDefaults[Name].Z,
         Increment = 0.001,
-        AnimationPath = $"{source.ParamPathPrefix}.Vec3Params.[{Name}].Z",
+        AnimationPath = ChannelPath.Vec3Param(source, Name, "Z"),
         ValueWillChange = workspace.TakeSnapshot,
         ValueChanged = (_) => InvalidateRenderer()
     };

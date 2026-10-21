@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
 using System.Windows.Media;
@@ -22,7 +23,7 @@ public partial class IteratorViewModel : ObservableObject
     public event EventHandler ConnectingStarted;
     public event EventHandler ConnectingEnded;
 
-    public List<INotifyPropertyChanged> Parameters { get; } = [];
+    public ObservableCollection<INotifyPropertyChanged> Parameters { get; } = [];
 
     public required IRelayCommand<IteratorViewModel> RemoveCommand { get; init; }
     public required IRelayCommand<IteratorViewModel> DuplicateCommand { get; init; }
@@ -36,11 +37,16 @@ public partial class IteratorViewModel : ObservableObject
         ReloadParameters();
     }
 
+    /// <summary>
+    /// Rebuilds the parameter editors, for example when the transform of this node has changed.
+    /// </summary>
     public void ReloadParameters()
     {
         Parameters.Clear();
-        Parameters.AddRange(Iterator.RealParams.Select(v => new RealParamViewModel(v.Key, Iterator, _workspace)));
-        Parameters.AddRange(Iterator.Vec3Params.Select(v => new Vec3ParamViewModel(v.Key, Iterator, _workspace)));
+        foreach (var v in Iterator.RealParams)
+            Parameters.Add(new RealParamViewModel(v.Key, Iterator, _workspace));
+        foreach (var v in Iterator.Vec3Params)
+            Parameters.Add(new Vec3ParamViewModel(v.Key, Iterator, _workspace));
     }
 
     public void Redraw()
@@ -233,6 +239,36 @@ public partial class IteratorViewModel : ObservableObject
     }
     public string TransformName => Iterator.Transform.Name;
     public string NodeLabel => Iterator.Name ?? Iterator.Transform.Name;
+
+    /// <summary>
+    /// The transforms that can be assigned to this node, used by the transform selector.
+    /// </summary>
+    public IEnumerable<TransformPlugin> TransformOptions
+        => _workspace.LoadedTransforms.OrderBy(t => t.Name, StringComparer.InvariantCultureIgnoreCase);
+
+    /// <summary>
+    /// Changing the transform of an existing node resets its parameters and removes the animation channels
+    /// that belonged to parameters of the previous transform.
+    /// </summary>
+    public TransformPlugin SelectedTransform
+    {
+        get => Iterator.Transform;
+        set
+        {
+            if (value is null || value.Equals(Iterator.Transform))
+                return;
+            string previousTransformName = Iterator.Transform.Name;
+            _workspace.TakeSnapshot();
+            _workspace.Ifs.ChangeIteratorTransform(Iterator, value);
+            ReloadParameters();
+            _workspace.Renderer.InvalidateParamsBuffer();
+            _workspace.RaiseDopesheetChanged();
+            OnPropertyChanged(nameof(SelectedTransform));
+            OnPropertyChanged(nameof(TransformName));
+            OnPropertyChanged(nameof(NodeLabel));
+            _workspace.UpdateStatusText($"Transform of node '{NodeLabel}' changed from {previousTransformName} to {value.Name}.");
+        }
+    }
 
     public BindablePoint Position
     {

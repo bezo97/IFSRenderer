@@ -369,6 +369,7 @@ public partial class IFSViewModel : ObservableObject
         }
         foreach (IteratorViewModel ivm in _iteratorViewModels)
             ivm.ReloadParameters();//handles when the number and names of parameters have changed.
+        _workspace.RaiseDopesheetChanged();//some parameters may have disappeared with the old plugin versions
         OnPropertyChanged(nameof(FilteredTransforms));
     }
 

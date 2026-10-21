@@ -103,7 +103,16 @@
                 <local:ValueSlider Grid.Column="0" Value="{Binding Iterator.Mix}" SliderSettings="{Binding MixSlider}"/>
                 <local:ValueSlider Grid.Column="1" Value="{Binding Iterator.Add}" SliderSettings="{Binding AddSlider}"/>
             </Grid>
-            <TextBlock Text="{Binding TransformName}" Margin="0 8" FontWeight="Bold" Style="{DynamicResource MaterialDesignSubtitle1TextBlock}" />
+            <ComboBox ItemsSource="{Binding TransformOptions}"
+                      SelectedItem="{Binding SelectedTransform}"
+                      Style="{StaticResource MaterialDesignFloatingHintComboBox}"
+                      md:HintAssist.Hint="Transform"
+                      DisplayMemberPath="Name"
+                      TextSearch.TextPath="Name"
+                      IsEditable="False"
+                      IsTextSearchEnabled="True"
+                      StaysOpenOnEdit="True"
+                      Margin="0 8"/>
             <ItemsControl ItemsSource="{Binding Parameters}" IsTabStop="False">
                 <ItemsControl.Resources>
                     <!--real-->

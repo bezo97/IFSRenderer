@@ -1,4 +1,5 @@
-﻿using IFSEngine.Model;
+﻿using IFSEngine.Animation;
+using IFSEngine.Model;
 
 using WpfDisplay.Models;
 
@@ -20,7 +21,7 @@ public partial class RealParamViewModel : ParamViewModelBase<double>
         Label = Name,
         DefaultValue = source.RealParamDefaults[Name],
         Increment = 0.001,
-        AnimationPath = $"{source.ParamPathPrefix}.RealParams.[{Name}]",
+        AnimationPath = ChannelPath.RealParam(source, Name),
         ValueWillChange = workspace.TakeSnapshot,
         ValueChanged = (_) => InvalidateRenderer()
     };

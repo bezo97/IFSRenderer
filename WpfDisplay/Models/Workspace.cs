@@ -33,6 +33,11 @@ public partial class Workspace : ObservableObject
     public event EventHandler<string>? StatusTextChanged;
     public event EventHandler? LoadedParamsChanged;
     public event EventHandler<int>? ParamSourceRemoved;
+    /// <summary>
+    /// Raised when animation channels have been removed or added without reloading the whole <see cref="Ifs"/>,
+    /// for example when the transform of a node has changed.
+    /// </summary>
+    public event EventHandler? DopesheetChanged;
     public IReadOnlyCollection<TransformPlugin> LoadedTransforms => _loadedTransforms;
     public IReadOnlyCollection<EffectPlugin> LoadedEffects => _loadedEffects;
     public IReadOnlyCollection<string> IncludeSources => _includeSources;
@@ -188,6 +193,12 @@ public partial class Workspace : ObservableObject
     }
 
     public void RaiseAnimationFrameChanged() => OnPropertyChanged("AnimationFrame");
+
+    public void RaiseDopesheetChanged()
+    {
+        DopesheetChanged?.Invoke(this, EventArgs.Empty);
+        RaiseAnimationFrameChanged();
+    }
 
     public void LoadBlankParams()
     {

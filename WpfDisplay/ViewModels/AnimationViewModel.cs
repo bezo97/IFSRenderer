@@ -61,6 +61,7 @@ public partial class AnimationViewModel : ObservableObject
     {
         Workspace = workspace;
         workspace.LoadedParamsChanged += (s, e) => ReloadDopesheet();
+        workspace.DopesheetChanged += (s, e) => ReloadDopesheet();
         workspace.Renderer.TargetIterationReached += OnFrameFinishedRendering;
         workspace.ParamSourceRemoved += OnParamSourceRemoved;
         _realtimePlayer = new Timer(TimeSpan.FromSeconds(1.0 / workspace.Ifs.Dopesheet.Fps).TotalMilliseconds);

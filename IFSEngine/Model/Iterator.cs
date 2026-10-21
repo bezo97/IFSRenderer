@@ -48,6 +48,7 @@ public class Iterator : IParamSource
 
     /// <summary>
     /// Sets the transform plugin for this iterator and updates the parameter dictionaries while keeping existing parameter values.
+    /// Used when the plugin is reloaded (possibly a new version) and when deserializing, where the values belong to the same transform.
     /// </summary>
     public void SetTransform(TransformPlugin plugin)
     {
@@ -57,6 +58,17 @@ public class Iterator : IParamSource
             kvp => RealParams.TryGetValue(kvp.Key, out double val) ? val : kvp.Value);
         Vec3Params = plugin.Vec3Params.ToDictionary(kvp => kvp.Key,
             kvp => Vec3Params.TryGetValue(kvp.Key, out Vector3 val) ? val : kvp.Value);
+    }
+
+    /// <summary>
+    /// Replaces the transform of this iterator with a different one, resetting the parameters to the new transform's defaults.
+    /// Prefer <see cref="IFS.ChangeIteratorTransform(Iterator, TransformPlugin)"/> so obsolete animation channels are cleaned up too.
+    /// </summary>
+    public void ChangeTransform(TransformPlugin plugin)
+    {
+        Transform = plugin;
+        RealParams = new(plugin.RealParams);
+        Vec3Params = new(plugin.Vec3Params);
     }
 
 }
