@@ -29,13 +29,27 @@ public partial class IFSViewModel : ObservableObject
     private readonly Workspace _workspace;
 
     public CompositeCollection NodeMapElements { get; private set; }
-    public IEnumerable<TransformPlugin> FilteredTransforms => FilterTransforms(_workspace.LoadedTransforms);
     public IReadOnlyCollection<ConnectionViewModel> ConnectionViewModels => _connectionViewModels;
 
-    [ObservableProperty] private IteratorViewModel? _connectingIterator;
+    [ObservableProperty]
+    public partial IReadOnlyList<TransformListItemViewModel> AllTransforms { get; set; } = [];
 
-    [NotifyPropertyChangedFor(nameof(FilteredTransforms))]
-    [ObservableProperty] private string _transformSearchFilter = "";
+    [ObservableProperty]
+    public partial IReadOnlyList<TransformListItemViewModel> TransformsInUse { get; set; } = [];
+
+    [ObservableProperty]
+    public partial IReadOnlyList<TransformListItemViewModel> FavoriteTransforms { get; set; } = [];
+
+    [ObservableProperty]
+    public partial IteratorViewModel? ConnectingIterator { get; set; }
+
+    [ObservableProperty]
+    public partial string TransformSearchFilter { get; set; } = "";
+
+    [ObservableProperty]
+    public partial TransformListTab SelectedTransformTab { get; set; } = TransformListTab.All;
+
+    partial void OnTransformSearchFilterChanged(string value) => RefreshTransformLists();
 
     private readonly ObservableCollection<IteratorViewModel> _iteratorViewModels = [];
     private readonly ObservableCollection<ConnectionViewModel> _connectionViewModels = [];
@@ -212,6 +226,7 @@ public partial class IFSViewModel : ObservableObject
         _iteratorViewModels.ToList().ForEach(HandleConnectionsChanged);
         Redraw();
         OnPropertyChanged(nameof(NodeMapElements));
+        RefreshTransformLists();//the number of nodes using a transform changed
     }
     private void HandleConnectionsChanged(IteratorViewModel vm)
     {
@@ -249,6 +264,30 @@ public partial class IFSViewModel : ObservableObject
         var tagResults = transforms.Where(tr => tr.Tags.Any(tag => tag.Contains(TransformSearchFilter, StringComparison.InvariantCultureIgnoreCase)));
         var searchResults = startsWithResults.Concat(containsResults.Concat(tagResults)).Distinct();
         return searchResults;
+    }
+
+    private void RefreshTransformLists()
+    {
+        List<TransformPlugin> matchingTransforms = [.. FilterTransforms(_workspace.LoadedTransforms)];
+
+        Dictionary<TransformPlugin, int> useCounts = [];
+        foreach (TransformPlugin transform in _iteratorViewModels.Select(ivm => ivm.Iterator.Transform))
+            useCounts[transform] = useCounts.TryGetValue(transform, out int count) ? count + 1 : 1;
+
+        AllTransforms = [.. matchingTransforms.Select(t => new TransformListItemViewModel(t, TransformFavorites.IsFavorite(t), 0))];
+        TransformsInUse = [.. matchingTransforms
+            .Where(t => useCounts.ContainsKey(t))
+            .OrderByDescending(t => useCounts[t])
+            .ThenBy(t => t.Name, StringComparer.InvariantCultureIgnoreCase)
+            .Select(t => new TransformListItemViewModel(t, TransformFavorites.IsFavorite(t), useCounts[t]))];
+        FavoriteTransforms = [.. matchingTransforms.Where(TransformFavorites.IsFavorite).Select(t => new TransformListItemViewModel(t, TransformFavorites.IsFavorite(t), 0))];
+    }
+
+    [RelayCommand]
+    private void ToggleFavorite(TransformListItemViewModel transformItem)
+    {
+        TransformFavorites.SetFavorite(transformItem.Transform.Name, !transformItem.IsFavorite);
+        RefreshTransformLists();
     }
 
     [RelayCommand]
@@ -370,7 +409,7 @@ public partial class IFSViewModel : ObservableObject
         foreach (IteratorViewModel ivm in _iteratorViewModels)
             ivm.ReloadParameters();//handles when the number and names of parameters have changed.
         _workspace.RaiseDopesheetChanged();//some parameters may have disappeared with the old plugin versions
-        OnPropertyChanged(nameof(FilteredTransforms));
+        RefreshTransformLists();
     }
 
     [RelayCommand]

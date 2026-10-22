@@ -1,10 +1,11 @@
-# Changelog
+﻿# Changelog
 
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Added
  - The transform of an existing node can be changed in the node editor.
+ - Mark transforms as favorites for quick access.
 
 ### Fixed
  - Fix rounding error in calculating the animation frame index.

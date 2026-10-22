@@ -90,96 +90,160 @@
                              md:TextFieldAssist.HasClearButton="True" 
                              md:TextFieldAssist.HasLeadingIcon="True"
                              md:TextFieldAssist.LeadingIcon="Search"/>
-                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                        <StackPanel>
-                            <ItemsControl ItemsSource="{Binding FilteredTransforms}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button x:Name="transformButton"
-                                                Style="{StaticResource MaterialDesignFlatButton }"
-                                                Command="{Binding DataContext.AddIteratorCommand, ElementName=editorWindow}" 
-                                                CommandParameter="{Binding}" 
-                                                HorizontalContentAlignment="Stretch" Padding="0 4">
-                                            <Button.ContextMenu>
-                                                <ContextMenu>
-                                                    <MenuItem Height="auto" IsHitTestVisible="False">
-                                                        <MenuItem.Header>
-                                                            <StackPanel Orientation="Vertical">
-                                                                <Label FontSize="18" FontWeight="Bold" Content="{Binding Name}"/>
-                                                                <ItemsControl ItemsSource="{Binding Tags}">
-                                                                    <ItemsControl.ItemsPanel>
-                                                                        <ItemsPanelTemplate>
-                                                                            <StackPanel Orientation="Horizontal"/>
-                                                                        </ItemsPanelTemplate>
-                                                                    </ItemsControl.ItemsPanel>
-                                                                    <ItemsControl.ItemTemplate>
-                                                                        <DataTemplate>
-                                                                            <md:Chip Content="{Binding}" />
-                                                                        </DataTemplate>
-                                                                    </ItemsControl.ItemTemplate>
-                                                                </ItemsControl>
-                                                                <Label FontWeight="Bold">Description</Label>
-                                                                <TextBlock Text="{Binding Description}" MaxWidth="200" TextWrapping="Wrap" Margin="8 0"/>
-                                                                <Label FontWeight="Bold">Include uses</Label>
-                                                                <ItemsControl ItemsSource="{Binding IncludeUses}" Margin="8 0"/>
-                                                                <TextBlock Margin="8 0">
-                                                                    <TextBlock.Visibility>
-                                                                        <Binding Path="IncludeUses.Count"
-                                                                             Converter="{StaticResource equalityToVisibilityConverter}">
-                                                                            <Binding.ConverterParameter>
-                                                                                <sys:Int32>0</sys:Int32>
-                                                                            </Binding.ConverterParameter>
-                                                                        </Binding>
-                                                                    </TextBlock.Visibility>
-                                                                    None
-                                                                </TextBlock>
-                                                            </StackPanel>
-                                                        </MenuItem.Header>
-                                                    </MenuItem>
-                                                    <Separator/>
-                                                    <MenuItem>
-                                                        <MenuItem.Header>
-                                                            <Hyperlink NavigateUri="{Binding ReferenceUrl}" ToolTip="{Binding ReferenceUrl}">ℹ️ Information...</Hyperlink>
-                                                        </MenuItem.Header>
-                                                    </MenuItem>
-                                                    <MenuItem
-                                                        Header="✏️ Edit source"
-                                                        Command="{Binding DataContext.EditTransformSourceCommand, Source={x:Reference editorWindow}}"
-                                                        CommandParameter="{Binding FilePath}"/>
-                                                </ContextMenu>
-                                            </Button.ContextMenu>
-                                            <Grid HorizontalAlignment="Stretch">
-                                                <Label Content="{Binding Name}" HorizontalAlignment="Center" Padding="24 4"/>
-                                                <Button Content="⋮ "
-                                                        HorizontalAlignment="Right" Foreground="Gray" VerticalContentAlignment="Top">
-                                                    <b:Interaction.Triggers>
-                                                        <b:EventTrigger EventName="Click">
-                                                            <b:ChangePropertyAction TargetObject="{Binding ContextMenu, ElementName=transformButton}" PropertyName="PlacementTarget" Value="{Binding ElementName=transformButton, Mode=OneWay}"/>
-                                                            <b:ChangePropertyAction TargetObject="{Binding ContextMenu, ElementName=transformButton}" PropertyName="IsOpen" Value="True"/>
-                                                        </b:EventTrigger>
-                                                    </b:Interaction.Triggers>
-                                                    <Button.Resources>
-                                                        <Style TargetType="Button" BasedOn="{StaticResource MaterialDesignToolButton}">
-                                                            <Style.Triggers>
-                                                                <!--Show context button on hover-->
-                                                                <DataTrigger Binding="{Binding Path=IsMouseOver, ElementName=transformButton}" Value="True">
-                                                                    <Setter Property="Visibility" Value="Visible"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding Path=IsMouseOver, ElementName=transformButton}" Value="False">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Button.Resources>
-                                                </Button>
-                                            </Grid>
+                    <TabControl Grid.Row="2" Padding="0" BorderThickness="0"
+                                SelectedValue="{Binding SelectedTransformTab, Mode=TwoWay}" SelectedValuePath="Tag">
+                        <TabControl.Resources>
+                            <Style TargetType="TabItem" BasedOn="{StaticResource MaterialDesignTabItem}">
+                                <Setter Property="FontSize" Value="11"/>
+                                <Setter Property="Height" Value="32"/>
+                                <Setter Property="Padding" Value="6 2"/>
+                                <Setter Property="MinWidth" Value="0"/>
+                                <Setter Property="MinHeight" Value="0"/>
+                            </Style>
+                            <DataTemplate x:Key="transformListItem">
+                                <Button x:Name="transformButton"
+                                        Style="{StaticResource MaterialDesignFlatButton }"
+                                        Command="{Binding DataContext.AddIteratorCommand, ElementName=editorWindow}" 
+                                        CommandParameter="{Binding Transform}" 
+                                        HorizontalContentAlignment="Stretch" Padding="0 4">
+                                    <Button.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Height="auto" IsHitTestVisible="False">
+                                                <MenuItem.Header>
+                                                    <StackPanel Orientation="Vertical">
+                                                        <Label FontSize="18" FontWeight="Bold" Content="{Binding Transform.Name}"/>
+                                                        <ItemsControl ItemsSource="{Binding Transform.Tags}">
+                                                            <ItemsControl.ItemsPanel>
+                                                                <ItemsPanelTemplate>
+                                                                    <StackPanel Orientation="Horizontal"/>
+                                                                </ItemsPanelTemplate>
+                                                            </ItemsControl.ItemsPanel>
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <md:Chip Content="{Binding}" />
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <Label FontWeight="Bold">Description</Label>
+                                                        <TextBlock Text="{Binding Transform.Description}" MaxWidth="200" TextWrapping="Wrap" Margin="8 0"/>
+                                                        <Label FontWeight="Bold">Include uses</Label>
+                                                        <ItemsControl ItemsSource="{Binding Transform.IncludeUses}" Margin="8 0"/>
+                                                        <TextBlock Margin="8 0">
+                                                            <TextBlock.Visibility>
+                                                                <Binding Path="Transform.IncludeUses.Count"
+                                                                     Converter="{StaticResource equalityToVisibilityConverter}">
+                                                                    <Binding.ConverterParameter>
+                                                                        <sys:Int32>0</sys:Int32>
+                                                                    </Binding.ConverterParameter>
+                                                                </Binding>
+                                                            </TextBlock.Visibility>
+                                                            None
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </MenuItem.Header>
+                                            </MenuItem>
+                                            <Separator/>
+                                            <MenuItem
+                                                Header="☆ Mark favorite"
+                                                Command="{Binding DataContext.ToggleFavoriteCommand, Source={x:Reference editorWindow}}"
+                                                CommandParameter="{Binding}"
+                                                Visibility="{Binding IsFavorite, Converter={StaticResource invertBooleanToVisibilityConverter}}"/>
+                                            <MenuItem
+                                                Header="★ Unmark favorite"
+                                                Command="{Binding DataContext.ToggleFavoriteCommand, Source={x:Reference editorWindow}}"
+                                                CommandParameter="{Binding}"
+                                                Visibility="{Binding IsFavorite, Converter={StaticResource booleanToVisibilityConverter}}"/>
+                                            <MenuItem>
+                                                <MenuItem.Header>
+                                                    <Hyperlink NavigateUri="{Binding Transform.ReferenceUrl}" ToolTip="{Binding Transform.ReferenceUrl}">ℹ️ Information...</Hyperlink>
+                                                </MenuItem.Header>
+                                            </MenuItem>
+                                            <MenuItem
+                                                Header="✏️ Edit source"
+                                                Command="{Binding DataContext.EditTransformSourceCommand, Source={x:Reference editorWindow}}"
+                                                CommandParameter="{Binding Transform.FilePath}"/>
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
+                                    <Grid HorizontalAlignment="Stretch">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="17"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="22"/>
+                                            <ColumnDefinition Width="16"/>
+                                        </Grid.ColumnDefinitions>
+                                        <md:PackIcon Grid.Column="0" Kind="Star" Width="13" Height="13" Margin="4 0 0 0"
+                                                     VerticalAlignment="Center" Foreground="Gold" ToolTip="Favorite"
+                                                     Visibility="{Binding IsFavorite, Converter={StaticResource booleanToVisibilityConverter}}"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Transform.Name}" Padding="2 4" VerticalAlignment="Center"
+                                                   TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding Transform.Name}"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding UseCountText}" Margin="0 0 2 0" Padding="0 4"
+                                                   VerticalAlignment="Center" TextAlignment="Right"
+                                                   Foreground="Gray" ToolTip="Number of nodes using this transform"/>
+                                        <Button Grid.Column="3" Content="⋮ "
+                                                HorizontalAlignment="Right" Foreground="Gray" VerticalContentAlignment="Top">
+                                            <b:Interaction.Triggers>
+                                                <b:EventTrigger EventName="Click">
+                                                    <b:ChangePropertyAction TargetObject="{Binding ContextMenu, ElementName=transformButton}" PropertyName="PlacementTarget" Value="{Binding ElementName=transformButton, Mode=OneWay}"/>
+                                                    <b:ChangePropertyAction TargetObject="{Binding ContextMenu, ElementName=transformButton}" PropertyName="IsOpen" Value="True"/>
+                                                </b:EventTrigger>
+                                            </b:Interaction.Triggers>
+                                            <Button.Resources>
+                                                <Style TargetType="Button" BasedOn="{StaticResource MaterialDesignToolButton}">
+                                                    <Style.Triggers>
+                                                        <!--Show context button on hover-->
+                                                        <DataTrigger Binding="{Binding Path=IsMouseOver, ElementName=transformButton}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Path=IsMouseOver, ElementName=transformButton}" Value="False">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Resources>
                                         </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <Separator/>
-                        </StackPanel>
-                    </ScrollViewer>
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </TabControl.Resources>
+                        <TabItem Header="All" Tag="{x:Static vm:TransformListTab.All}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <ItemsControl ItemsSource="{Binding AllTransforms}" ItemTemplate="{StaticResource transformListItem}"/>
+                                    <TextBlock Text="No transforms found." Tag="emptyListHint" Margin="8" TextAlignment="Center" TextWrapping="Wrap"
+                                               Foreground="Gray"
+                                               Visibility="{Binding AllTransforms.Count, Converter={StaticResource equalityToVisibilityConverter}, ConverterParameter={StaticResource zero}}"/>
+                                    <Separator/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+                        <TabItem Header="In use" Tag="{x:Static vm:TransformListTab.InUse}"
+                                 ToolTip="Transforms used by the nodes of the current IFS">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <ItemsControl ItemsSource="{Binding TransformsInUse}" ItemTemplate="{StaticResource transformListItem}"/>
+                                    <TextBlock Text="No transforms are used yet." Tag="emptyListHint" Margin="8" TextAlignment="Center" TextWrapping="Wrap"
+                                               Foreground="Gray"
+                                               Visibility="{Binding TransformsInUse.Count, Converter={StaticResource equalityToVisibilityConverter}, ConverterParameter={StaticResource zero}}"/>
+                                    <Separator/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+                        <TabItem Tag="{x:Static vm:TransformListTab.Favorites}" ToolTip="Favorite transforms">
+                            <TabItem.Header>
+                                <md:PackIcon Kind="Star" Width="12" Height="12" Foreground="Gold"/>
+                            </TabItem.Header>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <ItemsControl ItemsSource="{Binding FavoriteTransforms}" ItemTemplate="{StaticResource transformListItem}"/>
+                                    <TextBlock Text="No favorites yet. Mark a transform in the menu next to its name." Tag="emptyListHint" Margin="8" TextAlignment="Center" TextWrapping="Wrap"
+                                               Foreground="Gray"
+                                               Visibility="{Binding FavoriteTransforms.Count, Converter={StaticResource equalityToVisibilityConverter}, ConverterParameter={StaticResource zero}}"/>
+                                    <Separator/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+                    </TabControl>
                 </Grid>
                 <md:Card Grid.Column="1" Margin="4" VerticalAlignment="Stretch">
                     <local:NodeMap DataContext="{Binding}"/>
