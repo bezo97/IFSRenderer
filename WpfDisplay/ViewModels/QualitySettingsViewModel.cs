@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Windows;
 
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -158,21 +159,34 @@ public partial class QualitySettingsViewModel : ObservableObject
         }
     };
 
+    private bool IsResolutionAccepted(System.Drawing.Size size)
+    {
+        try
+        {
+            _workspace.Renderer.ValidateResolution(size.Width, size.Height);
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentOutOfRangeException or NotSupportedException)
+        {
+            MessageBox.Show(ex.Message, "Resolution", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+    }
+
     public int ImageWidth
     {
         get => _workspace.Ifs.ImageResolution.Width;
         set
         {
+            double ratio = _workspace.Ifs.ImageResolution.Width / (double)_workspace.Ifs.ImageResolution.Height;
+            var size = IsResolutionLinked
+                ? new System.Drawing.Size(value, (int)(value / ratio))
+                : new System.Drawing.Size(value, _workspace.Ifs.ImageResolution.Height);
+            if (!IsResolutionAccepted(size))
+                return;
+
             _workspace.TakeSnapshot();
-            if (IsResolutionLinked)
-            {
-                double ratio = _workspace.Ifs.ImageResolution.Width / (double)_workspace.Ifs.ImageResolution.Height;
-                _workspace.Ifs.ImageResolution = new System.Drawing.Size(value, (int)(value / ratio));
-            }
-            else
-            {
-                _workspace.Ifs.ImageResolution = new System.Drawing.Size(value, _workspace.Ifs.ImageResolution.Height);
-            }
+            _workspace.Ifs.ImageResolution = size;
             _workspace.Renderer.SetHistogramScale(1.0);
             OnPropertyChanged(nameof(ImageWidth));
             OnPropertyChanged(nameof(ImageHeight));
@@ -184,16 +198,15 @@ public partial class QualitySettingsViewModel : ObservableObject
         get => _workspace.Ifs.ImageResolution.Height;
         set
         {
+            double ratio = _workspace.Ifs.ImageResolution.Width / (double)_workspace.Ifs.ImageResolution.Height;
+            var size = IsResolutionLinked
+                ? new System.Drawing.Size((int)(value * ratio), value)
+                : new System.Drawing.Size(_workspace.Ifs.ImageResolution.Width, value);
+            if (!IsResolutionAccepted(size))
+                return;
+
             _workspace.TakeSnapshot();
-            if (IsResolutionLinked)
-            {
-                double ratio = _workspace.Ifs.ImageResolution.Width / (double)_workspace.Ifs.ImageResolution.Height;
-                _workspace.Ifs.ImageResolution = new System.Drawing.Size((int)(value * ratio), value);
-            }
-            else
-            {
-                _workspace.Ifs.ImageResolution = new System.Drawing.Size(_workspace.Ifs.ImageResolution.Width, value);
-            }
+            _workspace.Ifs.ImageResolution = size;
             _workspace.Renderer.SetHistogramScale(1.0);
             OnPropertyChanged(nameof(ImageWidth));
             OnPropertyChanged(nameof(ImageHeight));
@@ -203,7 +216,11 @@ public partial class QualitySettingsViewModel : ObservableObject
     [RelayCommand]
     private void ApplyResolutionPreset(int[] dims)
     {
-        _workspace.Ifs.ImageResolution = new System.Drawing.Size(dims[0], dims[1]);
+        var size = new System.Drawing.Size(dims[0], dims[1]);
+        if (!IsResolutionAccepted(size))
+            return;
+
+        _workspace.Ifs.ImageResolution = size;
         _workspace.Renderer.SetHistogramScale(1.0);
         OnPropertyChanged(nameof(ImageWidth));
         OnPropertyChanged(nameof(ImageHeight));

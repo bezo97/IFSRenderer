@@ -6,9 +6,12 @@ All notable changes to this project will be documented in this file.
 ### Added
  - The transform of an existing node can be changed in the node editor.
  - Mark transforms as favorites for quick access.
+ - Support rendering up to 16K x 16K resolution images
 
 ### Fixed
  - Fix rounding error in calculating the animation frame index.
+ - Fix black image or black stripes when rendering very high resolutions due to integer overflow.
+ - Show error message when the selected resolution is not supported.
  
 ## [1.5.0] - 2026-06-28
 ### Added

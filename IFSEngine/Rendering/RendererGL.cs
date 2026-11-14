@@ -73,10 +73,19 @@ public sealed class RendererGL : IAsyncDisposable
     /// </summary>
     private int _dispatchCnt = 0;
 
+    /// <summary> Pixel data is read back in bands of this size to support large images. </summary>
+    private const long ReadbackBandBytes = 64L * 1024 * 1024;
+
+    /// <summary> The biggest buffer size the graphics card supports in this graphics context (GL_MAX_TEXTURE_SIZE). Null: unknown before initialization. </summary>
+    public int? MaxResolution { get; private set; }
     public int HistogramWidth { get; private set; } = 1920;
     public int HistogramHeight { get; private set; } = 1080;
     public int DisplayWidth { get; private set; } = 1280;
     public int DisplayHeight { get; private set; } = 720;
+
+    private long HistogramPixels => (long)HistogramWidth * HistogramHeight;
+    private long HistogramBufferBytes => HistogramPixels * 4 * sizeof(float);
+    private long StagingHistogramBufferBytes => HistogramPixels * 4 * sizeof(uint);
 
     private string _includesSource;
     private List<TransformPlugin> _registeredTransforms;
@@ -95,6 +104,8 @@ public sealed class RendererGL : IAsyncDisposable
     public async Task SetWorkgroupCount(int s)
     {
         WorkgroupCount = s;
+        if (!IsInitialized)
+            return;//May be set before buffer initialization
         await WithContext(() =>
         {
             GL.NamedBufferData(_pointsBufferHandle, InvocationCount * (4 * sizeof(float) + 2 * sizeof(float) + 2 * sizeof(int)), IntPtr.Zero, BufferUsageHint.StaticCopy);
@@ -281,6 +292,7 @@ public sealed class RendererGL : IAsyncDisposable
         GL.BindVertexArray(_vao);
         //empty vao
 
+        InitCapabilities();
         InitBuffers();
         InitVertexShader();
         InitTonemapPass();
@@ -361,11 +373,25 @@ public sealed class RendererGL : IAsyncDisposable
         int newHeight = (int)(LoadedParams.ImageResolution.Height * HistogramScale);
         if (newWidth != HistogramWidth || newHeight != HistogramHeight)
         {
+            ValidateResolution(newWidth, newHeight);
             HistogramWidth = newWidth;
             HistogramHeight = newHeight;
             _invalidHistogramResolution = true;
             InvalidateHistogramBuffer();
         }
+    }
+
+    /// <exception cref="ArgumentOutOfRangeException">The resolution is empty.</exception>
+    /// <exception cref="NotSupportedException">The graphics card cannot cover such a large image.</exception>
+    public void ValidateResolution(int width, int height)
+    {
+        if (width < 1 || height < 1)
+            throw new ArgumentOutOfRangeException(nameof(width), $"The resolution must be at least 1x1, but {width}x{height} was requested.");
+        if (width > MaxResolution || height > MaxResolution)
+            throw new NotSupportedException($"The maximum supported resolution for an image side is {MaxResolution}. Choose a smaller resolution.");
+        long pixels = (long)width * height;
+        if (pixels > int.MaxValue) // beyond 32 bit indexing limit
+            throw new NotSupportedException($"The image is too large to index with 32 bit integers. Choose a smaller resolution.");
     }
 
     public void SetHistogramScaleToDisplay()
@@ -379,8 +405,8 @@ public sealed class RendererGL : IAsyncDisposable
     private void UpdateHistogramResolution()
     {
         //resize histogramData buffers
-        GL.NamedBufferData(_histogramBufferHandle, HistogramWidth * HistogramHeight * 4 * sizeof(float), IntPtr.Zero, BufferUsageHint.StaticCopy);
-        GL.NamedBufferData(_stagingHistogramBufferHandle, HistogramWidth * HistogramHeight * 4 * sizeof(uint), IntPtr.Zero, BufferUsageHint.StaticCopy);
+        GL.NamedBufferData(_histogramBufferHandle, (nint)HistogramBufferBytes, IntPtr.Zero, BufferUsageHint.StaticCopy);
+        GL.NamedBufferData(_stagingHistogramBufferHandle, (nint)StagingHistogramBufferBytes, IntPtr.Zero, BufferUsageHint.StaticCopy);
 
         GL.UseProgram(_mergeProgramHandle);
         GL.Uniform1(GL.GetUniformLocation(_mergeProgramHandle, "buffer_size"), HistogramWidth * HistogramHeight);
@@ -618,7 +644,7 @@ public sealed class RendererGL : IAsyncDisposable
     {
         GL.UseProgram(_mergeProgramHandle);
         GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit);
-        GL.DispatchCompute((uint)((HistogramWidth * HistogramHeight + WorkgroupSize - 1) / WorkgroupSize), 1, 1);
+        GL.DispatchCompute((uint)((HistogramPixels + WorkgroupSize - 1) / WorkgroupSize), 1, 1);
         _iterationsSinceLastMerge = 0;
     }
 
@@ -629,7 +655,7 @@ public sealed class RendererGL : IAsyncDisposable
 
         GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit);
 
-        uint maxDensity = 1 + (uint)(TotalIterations / (uint)(HistogramWidth * HistogramHeight));
+        uint maxDensity = 1 + (uint)(TotalIterations / (ulong)HistogramPixels);
         bool de = EnableDE && DEMaxRadius > 0;
 
         if (de)
@@ -736,7 +762,7 @@ public sealed class RendererGL : IAsyncDisposable
 
                     AdjustWorkloadSize();
 
-                    bool target = BitOperations.Log2(1 + TotalIterations / (ulong)(HistogramWidth * HistogramHeight)) >= LoadedParams.TargetIterationLevel;
+                    bool target = BitOperations.Log2(1 + TotalIterations / (ulong)HistogramPixels) >= LoadedParams.TargetIterationLevel;
                     bool isTargetIterationReachedByCurrentDispatch = !IsTargetIterationReached && target;
                     IsTargetIterationReached = target;
 
@@ -814,7 +840,7 @@ public sealed class RendererGL : IAsyncDisposable
         InvalidateDisplay();
         await WithContext(() =>
         {
-            GL.ReadPixels(0, 0, HistogramWidth, HistogramHeight, PixelFormat.Bgra, PixelType.UnsignedByte, ptr);
+            ReadPixelsInBands(ptr, PixelFormat.Bgra, PixelType.UnsignedByte, 4);
         });
     }
 
@@ -844,12 +870,35 @@ public sealed class RendererGL : IAsyncDisposable
 
         InvalidateDisplay();
         float[,,] o = new float[HistogramHeight, HistogramWidth, 4];
-        await WithContext(() =>
+        var handle = GCHandle.Alloc(o, GCHandleType.Pinned);
+        try
         {
-            GL.ReadPixels(0, 0, HistogramWidth, HistogramHeight, PixelFormat.Rgba, PixelType.Float, o);
-        });
+            await WithContext(() =>
+            {
+                ReadPixelsInBands(handle.AddrOfPinnedObject(), PixelFormat.Rgba, PixelType.Float, 4);
+            });
+        }
+        finally
+        {
+            handle.Free();
+        }
 
         return o;
+    }
+
+    /// <summary>
+    /// Copies the display framebuffer to <paramref name="target"/> in bands to support large images.
+    /// Traget size must be <see cref="HistogramWidth"/> x <see cref="HistogramHeight"/> x <paramref name="bytesPerPixel"/>.
+    /// </summary>
+    private void ReadPixelsInBands(IntPtr target, PixelFormat format, PixelType pixelType, int bytesPerPixel)
+    {
+        long rowBytes = (long)HistogramWidth * bytesPerPixel;
+        int bandHeight = (int)Math.Max(1, ReadbackBandBytes / rowBytes);
+        for (int y = 0; y < HistogramHeight; y += bandHeight)
+        {
+            int rows = Math.Min(bandHeight, HistogramHeight - y);
+            GL.ReadPixels(0, y, HistogramWidth, rows, format, pixelType, new IntPtr(target.ToInt64() + y * rowBytes));
+        }
     }
 
     public async Task<float[][][]> ReadHistogramData()
@@ -858,15 +907,16 @@ public sealed class RendererGL : IAsyncDisposable
             throw NewNotInitializedException();
 
         InvalidateDisplay();
-        var bufferData = new float[HistogramWidth * HistogramHeight * 4];
-        var stagingBufferData = new uint[HistogramWidth * HistogramHeight * 4];
+        int bufferLength = (int)HistogramPixels * 4;
+        var bufferData = new float[bufferLength];
+        var stagingBufferData = new uint[bufferLength];
         await WithContext(() =>
         {
-            GL.GetNamedBufferSubData<float>(_histogramBufferHandle, IntPtr.Zero, HistogramWidth * HistogramHeight * 4 * sizeof(float), bufferData);
-            GL.GetNamedBufferSubData<uint>(_stagingHistogramBufferHandle, IntPtr.Zero, HistogramWidth * HistogramHeight * 4 * sizeof(uint), stagingBufferData);
+            GL.GetNamedBufferSubData<float>(_histogramBufferHandle, IntPtr.Zero, (nint)HistogramBufferBytes, bufferData);
+            GL.GetNamedBufferSubData<uint>(_stagingHistogramBufferHandle, IntPtr.Zero, (nint)StagingHistogramBufferBytes, stagingBufferData);
         });
 
-        var div = LoadedParams.Brightness * (1 + (TotalIterations / (ulong)(HistogramWidth * HistogramHeight)));
+        var div = LoadedParams.Brightness * (1 + (TotalIterations / (ulong)HistogramPixels));
         var histogramData = new float[HistogramHeight][][];
         for (int py = 0; py < HistogramHeight; py++)
         {
@@ -1277,6 +1327,13 @@ if (iter.tfId == {tfIndex})
 
         GL.UseProgram(_mergeProgramHandle);
         GL.Uniform1(GL.GetUniformLocation(_mergeProgramHandle, "fixed_point_scale"), FixedPointScale);
+    }
+
+    private void InitCapabilities()
+    {
+        var viewport = new int[2];
+        GL.GetInteger(GetPName.MaxViewportDims, viewport);
+        MaxResolution = Math.Min(GL.GetInteger(GetPName.MaxTextureSize), Math.Min(viewport[0], viewport[1]));
     }
 
     private void InitBuffers()
